@@ -78,6 +78,7 @@ export let MACHINE_SIZE = {};
 // Items per stack (100 when not listed)
 export let STACKS = {};
 export let LOGISTICS = {};
+export const setLogistics = v => { LOGISTICS = v || {}; };
 export function setExtractors(b) {
   EXTRACTORS = b.extractors || {}; PURITY = b.purity || {};
   MINER_TIERS = b.miner_tiers || {}; MAX_SHARDS = b.max_shards ?? 3;

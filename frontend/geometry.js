@@ -513,13 +513,18 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
   return best ? pick(best.k, best.t) : pick(n, trial(n));
 }
 
-/** A whole factory starting from empty: every block's machines take their
- *  inputs as the blocks upstream make them, so a block fills only as fast as
- *  what feeds it comes up. blocks: [{n, ins: [{item, per, hold, sizes, fluid}],
- *  outs: {item: per a machine /min}}]; feeds: [{to, item, from (a block's index,
- *  or -1: from outside, at `rate` /min from the start), share (of what `from`
- *  makes of it)}]. A machine runs as far as its scarcest input lets it, takes
- *  up to a stack of each into its slots, and passes on what it makes.
+/** A whole factory starting from empty, stage by stage: every block's
+ *  machines take their inputs as the blocks upstream make them, so a block
+ *  starts only once what feeds it arrives — `delay` s down the belt (its
+ *  length over the belt's speed). A machine runs as far as its scarcest input
+ *  lets it and takes up to a stack of each into its slots; what it makes goes
+ *  to its output slot (a stack, `outHold`) and on down the belts as far as
+ *  they carry (`cap` /min). What the block downstream can't take backs up into
+ *  the output slots, and a machine whose output slot is full stops.
+ *  blocks: [{n, ins: [{item, per, hold, sizes, fluid}], outs: {item: per a
+ *  machine /min}, outHold: {item: a slot}}]; feeds: [{to (a block's index, or
+ *  -1: away — a sink, storage, OUT), item, from (a block's index, or -1: from
+ *  outside at `rate` /min), share (of what `from` makes of it), delay, cap}].
  *  → {t: s until every machine runs at 100% for good, done: [s per block]} */
 export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle = 15 } = {}) {
   const B = blocks.map(b => {
@@ -531,29 +536,60 @@ export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle 
       walk(tree);
       return { ...x, tree, leaves };
     });
-    return { ...b, ins, out: {}, last: 0 };
+    const ob = Object.fromEntries(Object.keys(b.outs).map(it => [it, 0]));
+    return { ...b, ins, ob, last: 0 };
   });
-  const into = B.map(() => ({}));
-  feeds.forEach(f => { (into[f.to][f.item] = into[f.to][f.item] || []).push(f); });
+  // each way down a belt: what's on it, arriving after its delay
+  const F = feeds.map(f => ({ ...f, steps: Math.max(0, Math.round((f.delay || 0) / dt)), ring: [], cap: f.cap ?? Infinity }));
+  const into = B.map(() => ({})), outOf = B.map(() => ({}));
+  F.forEach(f => {
+    if (f.to >= 0) (into[f.to][f.item] = into[f.to][f.item] || []).push(f);
+    if (f.from >= 0) (outOf[f.from][f.item] = outOf[f.from][f.item] || []).push(f);
+  });
   let t = 0;
   while (t < max) {
-    const prev = B.map(b => ({ ...b.out }));
+    // 1. what reaches each block now
+    const arrive = F.map(f => {
+      f.ring.push(f.from < 0 ? f.rate / 60 * dt : f.sent || 0);
+      return f.ring.length > f.steps ? f.ring.shift() : 0;
+    });
     B.forEach((b, bi) => {
+      // 2. into the machines' slots, as far as they take; the rest backs up where it came from
       const run = new Float64Array(b.n).fill(1);
       b.ins.forEach(x => {
-        const rate = (into[bi][x.item] || []).reduce((a, f) => a + (f.from < 0 ? f.rate : (prev[f.from][x.item] || 0) * f.share), 0);
-        if (x.fluid) { const r = Math.min(1, rate / (x.per * b.n || 1)); for (let i = 0; i < b.n; i++) run[i] = Math.min(run[i], r); return; }
-        x.leaves.forEach(l => { l._in = 0; });
-        pour(x.tree, rate / 60, x.hold, dt);
-        x.leaves.forEach((l, i) => { run[i] = Math.min(run[i], (l._b + l._in * dt) / (l.m / 60 * dt)); });
+        const fs = into[bi][x.item] || [], got = fs.reduce((a, f) => a + arrive[F.indexOf(f)], 0);
+        let took;
+        if (x.fluid) {
+          took = Math.min(got, x.per * b.n / 60 * dt);
+          const r = took / (x.per * b.n / 60 * dt || 1);
+          for (let i = 0; i < b.n; i++) run[i] = Math.min(run[i], r);
+        } else {
+          x.leaves.forEach(l => { l._in = 0; });
+          took = pour(x.tree, got / dt, x.hold, dt) * dt;
+          x.leaves.forEach((l, i) => { run[i] = Math.min(run[i], (l._b + l._in * dt) / (l.m / 60 * dt)); });
+        }
+        const back = got - took;
+        if (back > 1e-9) fs.forEach(f => { const a = arrive[F.indexOf(f)]; if (f.from >= 0 && a > 0) B[f.from].ob[x.item] += back * a / got; });
+      });
+      // 3. as far as the output slots have room
+      Object.entries(b.outs).forEach(([it, per]) => {
+        const room = (b.outHold?.[it] ?? 100) * b.n - b.ob[it], full = per * b.n / 60 * dt;
+        if (full > 0) { const r = Math.max(0, room / full); for (let i = 0; i < b.n; i++) run[i] = Math.min(run[i], r); }
       });
       let short = false;
       for (let i = 0; i < b.n; i++) { run[i] = Math.max(0, Math.min(1, run[i])); if (run[i] < 1 - 1e-6) short = true; }
       b.ins.forEach(x => { if (!x.fluid) x.leaves.forEach((l, i) => { l._b = Math.min(x.hold, l._b + l._in * dt - run[i] * l.m / 60 * dt); }); });
       const tot = run.reduce((a, r) => a + r, 0);
-      b.out = Object.fromEntries(Object.entries(b.outs).map(([it, per]) => [it, per * tot]));
+      Object.entries(b.outs).forEach(([it, per]) => { b.ob[it] += per * tot / 60 * dt; });
       if (short) b.last = t + dt;
     });
+    // 4. out of the slots, down the belts: each way its share, as much as the belt carries
+    B.forEach((b, bi) => Object.keys(b.outs).forEach(it => {
+      const fs = outOf[bi][it] || [], have = b.ob[it];
+      let sent = 0;
+      fs.forEach(f => { f.sent = Math.min(have * f.share, f.cap / 60 * dt); sent += f.sent; });
+      b.ob[it] = Math.max(0, have - sent);
+    }));
     t += dt;
     if (B.every(b => t - b.last >= settle)) return { t: Math.max(...B.map(b => b.last), 0), done: B.map(b => b.last) };
   }

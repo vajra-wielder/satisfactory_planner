@@ -471,11 +471,14 @@ def built(b: bytes, objs=None) -> dict:
     {Desc_ class: count}} — every production building and generator, and what
     the storage containers and the dimensional depot hold."""
     objs = _objects(b) if objs is None else objs
-    machines, stock = [], {}
+    machines, stock, logistics = [], {}, []
     owner = {h[2]: h[1] for h, _ in objs if h[0] == 1}
     for h, (s, e) in objs:
         if h[0] == 1 and ("/Buildable/Factory/" in h[1] or "/Buildable/Factory/Generator" in h[1]):
             cls = h[1].rsplit(".", 1)[-1][:-2]
+            if cls in LOGI_BUILT:                       # a splitter, merger, pump…: the floor planner's parts
+                logistics.append({"c": LOGI_BUILT[cls], "x": round(h[3][0], 1), "y": round(h[3][1], 1)})
+                continue
             i = b.find(b"mCurrentRecipe\x00", s, e)
             r = _RECIPE.search(b, i, min(e, i + 300)) if i >= 0 else None
             if r or cls.startswith("Build_Generator"):
@@ -489,8 +492,15 @@ def built(b: bytes, objs=None) -> dict:
             for m in _AMOUNT.finditer(b, s, e):
                 k = m.group(1).decode()
                 stock[k] = stock.get(k, 0) + max(0, struct.unpack("<i", m.group(2))[0])
-    return {"machines": machines, "stock": stock}
+    return {"machines": machines, "stock": stock, "logistics": logistics}
 
+
+# The floor planner's parts a save can count (belts, lifts and pipes have lengths it doesn't give simply)
+LOGI_BUILT = {"Build_ConveyorAttachmentSplitter": "Conveyor_Splitter", "Build_ConveyorAttachmentMerger": "Conveyor_Merger",
+              "Build_ConveyorAttachmentSplitterSmart": "Smart_Splitter",
+              "Build_ConveyorAttachmentSplitterProgrammable": "Programmable_Splitter",
+              "Build_PipelinePump": "Pipeline_Pump_Mk1", "Build_PipelinePumpMk2": "Pipeline_Pump_Mk2",
+              "Build_PipeStorageTank": "Fluid_Buffer"}
 
 # What the save's classes are in the planner
 MACHINES = {"Build_SmelterMk1": "Smelter", "Build_ConstructorMk1": "Constructor", "Build_AssemblerMk1": "Assembler",
@@ -538,7 +548,7 @@ def read(raw: bytes) -> dict:
     try:
         b = built(body)
     except Exception:          # a layout it doesn't know: the nodes and unlocks still count
-        b = {"machines": [], "stock": {}}
+        b = {"machines": [], "stock": {}, "logistics": []}
     return {"nodes": sorted(ids), "recipes": _object_array(body, b"mAvailableRecipes"), **b}
 
 
@@ -592,9 +602,86 @@ def build_unlocks(src):
     print(f"{len(out['recipes'])} recipes, {len(machines)} machines, {len(out['schematics'])} schematics")
 
 
+# ── What the floor planner builds: costs from the game's own files ──────────
+# The game ships its recipes as JSON (CommunityResources/Docs/en-US.json, UTF-16);
+# SatisfactoryTools' data1.0.json has them too. From either: the build cost of
+# each belt, lift and pipe tier, splitters, mergers, pumps, buffers and
+# foundations; from the game's file also belt speeds and pump head lift.
+# Belts, pipes: the recipe's cost per 2 m; lifts: per 2 m of height.
+LOGI_RECIPES = {
+    **{f"belt:Mk{i}": f"Recipe_ConveyorBeltMk{i}_C" for i in range(1, 7)},
+    **{f"lift:Mk{i}": f"Recipe_ConveyorLiftMk{i}_C" for i in range(1, 7)},
+    "pipe:Mk1": "Recipe_Pipeline_C", "pipe:Mk2": "Recipe_PipelineMK2_C",
+    "Conveyor_Splitter": "Recipe_ConveyorAttachmentSplitter_C", "Conveyor_Merger": "Recipe_ConveyorAttachmentMerger_C",
+    "Smart_Splitter": "Recipe_ConveyorAttachmentSplitterSmart_C",
+    "Programmable_Splitter": "Recipe_ConveyorAttachmentSplitterProgrammable_C",
+    "Pipeline_Pump_Mk1": "Recipe_PipelinePump_C", "Pipeline_Pump_Mk2": "Recipe_PipelinePumpMK2_C",
+    "Fluid_Buffer": "Recipe_PipeStorageTank_C", "Foundation": "Recipe_Foundation_8x1_01_C",
+}
+_DESC = re.compile(r"Desc_([A-Za-z0-9_]+?)_C\b")
+
+
+def logistics_from(raw: bytes, items) -> dict:
+    """The game's file (or data1.0.json) → {belt_per_m, lift_per_m, pipe_per_m,
+    parts: {name: {cost}}, belt_speed_mps?, head_m?}: only what it has."""
+    for enc in ("utf-8-sig", "utf-16"):
+        try:
+            d = json.loads(raw.decode(enc))
+            break
+        except (UnicodeDecodeError, ValueError):
+            d = None
+    if d is None:
+        raise ValueError("Not a JSON file: the game's Docs (en-US.json) or SatisfactoryTools' data1.0.json.")
+    costs, speeds, head = {}, {}, {}
+    def put(cls, pairs):
+        key = next((k for k, c in LOGI_RECIPES.items() if c == cls), None)
+        if key:
+            cost = {}
+            for desc, amt in pairs:
+                it = item_key(desc, items)
+                if it and amt > 0:
+                    cost[it] = cost.get(it, 0) + amt
+            costs[key] = cost
+    if isinstance(d, dict) and "recipes" in d:                     # SatisfactoryTools
+        for cls, r in d["recipes"].items():
+            put(cls, [(i["item"][:-2], float(i["amount"])) for i in r.get("ingredients", [])])
+    elif isinstance(d, list):                                        # the game's Docs
+        for group in d:
+            for c in group.get("Classes", []):
+                name = c.get("ClassName", "")
+                if name.startswith("Recipe_") and "mIngredients" in c:
+                    pairs = re.findall(r"Desc_([A-Za-z0-9_]+?)_C[^)]*?Amount=([0-9.]+)", c["mIngredients"])
+                    put(name, [("Desc_" + a, float(b)) for a, b in pairs])
+                m = re.match(r"Build_ConveyorBeltMk(\d)_C$", name)
+                if m and c.get("mSpeed"):
+                    speeds[f"Mk{m.group(1)}"] = round(float(c["mSpeed"]) / 100, 2)     # cm/s → m/s
+                m = re.match(r"Build_PipelinePump(Mk2)?_C$", name)
+                if m and c.get("mDesignHeadLift"):
+                    head["Pipeline_Pump_Mk2" if m.group(1) else "Pipeline_Pump_Mk1"] = round(float(c["mDesignHeadLift"]) / 100, 1)
+    else:
+        raise ValueError("Not the game's Docs (en-US.json) or SatisfactoryTools' data1.0.json.")
+    if not costs:
+        raise ValueError("No building recipes in it: is it the game's Docs file (CommunityResources/Docs/en-US.json)?")
+    out = {"belt_per_m": {}, "lift_per_m": {}, "pipe_per_m": {}, "parts": {}}
+    for k, cost in costs.items():
+        if ":" in k:
+            kind, tier = k.split(":")
+            out[f"{kind}_per_m"][tier] = {it: a / 2 for it, a in cost.items()}
+        else:
+            out["parts"][k] = {"cost": cost}
+    for k, h in head.items():
+        out["parts"].setdefault(k, {})["head_m"] = h
+    if speeds:
+        out["belt_speed_mps"] = speeds
+    return out
+
+
 if __name__ == "__main__":
     import sys
     if sys.argv[1:2] == ["unlocks"] and len(sys.argv) == 3:
         build_unlocks(sys.argv[2])
+    elif sys.argv[1:2] == ["logistics"] and len(sys.argv) == 3:
+        items = list(yaml.safe_load((HERE / "data" / "recipes_complete.yaml").read_text(encoding="utf-8"))["stack_sizes"])
+        print(json.dumps(logistics_from(Path(sys.argv[2]).read_bytes(), items + ["AI_Limiter", "Computer", "Modular_Frame", "Motor"]), indent=1))
     else:
-        print("python supply.py unlocks path/to/data1.0.json")
+        print("python supply.py unlocks path/to/data1.0.json\npython supply.py logistics path/to/en-US.json|data1.0.json")

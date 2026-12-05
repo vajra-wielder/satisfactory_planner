@@ -194,19 +194,33 @@ test('a split that would need a faster belt for its loop gives way to one that d
   assert.ok(simulateFill(groupTree(Array(10).fill(12), [2, 2, 2, 2, 1, 1]).node, 120, { hold: 200, dt: 1 }).t > 600);
 });
 
-test('a factory comes up as what feeds it does: a block waits for the one upstream', () => {
-  // smelters: ore from outside → ingots; constructors: ingots → rods
-  const smelt = { n: 4, ins: [{ item: 'ore', per: 30, hold: 100 }], outs: { ingot: 30 } };
-  const rods = { n: 8, ins: [{ item: 'ingot', per: 15, hold: 100 }], outs: { rod: 15 } };
-  const feeds = [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: 1, item: 'ingot', from: 0, share: 1 }];
+test('a factory comes up stage by stage: a block waits for the one upstream, and for the belt', () => {
+  // smelters: ore from outside → ingots; constructors: ingots → rods, rods away to storage
+  const smelt = { n: 4, ins: [{ item: 'ore', per: 30, hold: 100 }], outs: { ingot: 30 }, outHold: { ingot: 100 } };
+  const rods = { n: 8, ins: [{ item: 'ingot', per: 15, hold: 100 }], outs: { rod: 15 }, outHold: { rod: 200 } };
+  const feeds = [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: 1, item: 'ingot', from: 0, share: 1 }, { to: -1, item: 'rod', from: 1, share: 1 }];
   const r = simulateFactory([smelt, rods], feeds);
   const alone = simulateFill(manifoldTree(Array(4).fill(30)), 120, { hold: 100, dt: 1 }).t;
   assert.ok(Number.isFinite(r.t) && r.done[0] <= r.t && r.done[1] === r.t, JSON.stringify(r));
   assert.ok(Math.abs(r.done[0] - alone) <= 2, `the first block alone: ${r.done[0]} ≈ ${alone}`);
   assert.ok(r.done[1] > r.done[0], 'the rods wait for the ingots');
   // split exactly (a group each), the rods keep pace: at 100% soon after the smelters
-  const split = simulateFactory([{ ...smelt, ins: [{ ...smelt.ins[0], sizes: [1, 1, 1, 1] }] }, { ...rods, ins: [{ ...rods.ins[0], sizes: Array(8).fill(1) }] }], feeds);
+  const ex = (b, k) => ({ ...b, ins: [{ ...b.ins[0], sizes: Array(k).fill(1) }] });
+  const split = simulateFactory([ex(smelt, 4), ex(rods, 8)], feeds);
   assert.ok(split.t <= 2, JSON.stringify(split));
+  // 60 m of Mk.1 belt (1.2 m/s) between them: the rods start 50 s later
+  const far = simulateFactory([ex(smelt, 4), ex(rods, 8)], feeds.map(f => (f.item === 'ingot' ? { ...f, delay: 50 } : f)));
+  assert.ok(Math.abs(far.done[1] - 50) <= 2, JSON.stringify(far));
   // short of what it takes: never
-  assert.equal(simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 100 }], { max: 600 }).t, Infinity);
+  assert.equal(simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 100 }, { to: -1, item: 'ingot', from: 0, share: 1 }], { max: 600 }).t, Infinity);
+});
+
+test('what can\'t leave backs up into the output slots: a stack each, then the machines stop', () => {
+  // ingots go nowhere: each smelter fills its output slot (100) at 30/min — 200 s — and stops
+  const smelt = { n: 2, ins: [{ item: 'ore', per: 30, hold: 100, sizes: [1, 1] }], outs: { ingot: 30 }, outHold: { ingot: 100 } };
+  const r = simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 60 }], { max: 600, settle: 300 });
+  assert.equal(r.t, Infinity, 'never all at 100%: it stops');
+  // a belt that takes only half: the slots fill (2 × 100 at 30/min spare → 400 s), then they run at half
+  const half = simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 60 }, { to: -1, item: 'ingot', from: 0, share: 1, cap: 30 }], { max: 1200, settle: 500 });
+  assert.equal(half.t, Infinity);
 });

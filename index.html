@@ -314,8 +314,10 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .fl-split { fill: var(--acc); stroke: #111; }
 .fl-bal { fill: rgba(245,158,11,.12); stroke-width: 1.5; stroke-dasharray: 3 2; }
 .fl-feed { fill: none; stroke-width: 1.2; stroke-dasharray: 4 3; opacity: .75; }
-.fl-pole { fill: #facc15; stroke: #111; stroke-width: .8; }
 .fl-floor.cur { stroke: var(--acc); stroke-width: 1.5; }
+.fl-part { cursor: pointer; }
+.fl-part input { margin: 0 2px 0 0; }
+.fl-part.done { opacity: .55; }
 .fl-flab { font: 600 11px var(--sans, system-ui); fill: var(--t2); cursor: pointer; }
 .fl-flab.cur { fill: var(--acc); }
 .fl-link { fill: none; stroke-width: 1.5; stroke-dasharray: 5 3; opacity: .55; }
@@ -337,7 +339,9 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .fl-lift text { fill: var(--acc); font-size: 11px; font-weight: 700; pointer-events: none; }
 .fl-lift { cursor: help; }
 .fl-dock rect { fill: var(--p3); stroke: var(--b2); }
-.fl-dock text { fill: var(--t2); font-size: 10px; font-weight: 600; }
+.fl-dock text { fill: var(--t2); font-size: 9.5px; font-weight: 600; pointer-events: none; }
+.fl-dock rect { stroke-width: 1.5; }
+.fl-dock { cursor: help; }
 .save-st { font-size: 11px; color: var(--t3); margin-top: 5px; min-height: 14px; cursor: pointer; text-align: center; }
 .bb-applied { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--ok, #34d399); font-size: 12px; }
 .bb-plan-net { margin-top: 10px; border-top: 1px solid var(--b); padding-top: 6px; }

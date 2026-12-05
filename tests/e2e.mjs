@@ -40,6 +40,7 @@ server.SCENARIOS_DIR = solver.SCENARIOS_DIR = d
 server.RESULTS_DIR, server.HISTORY_DIR, server.BACKUP_DIR = d / ".results", d / ".history", d / ".backups"
 server.BOARD_PATH, server.UNLOCKED_PATH = d / ".data" / "board.yaml", d / ".data" / "unlocked_alts.yaml"
 server.SAVE_NODES_PATH, server.MAP_SETTINGS_PATH = d / ".data" / "save_nodes.json", d / ".data" / "map_image.json"
+server.LOGISTICS_PATH = d / ".data" / "logistics_costs.json"
 server.MAP_IMAGE_DIR, server.GAME_MAP_URL = d / ".data", None          # no map picture in the tests
 supply.PROGRESS_PATH = d / ".data" / "progress.yaml"
 supply.save_progress({"machines": ["Smelter", "Constructor", "Assembler", "Foundry", "Coal_Generator"]})
@@ -1397,8 +1398,13 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       bodies.push(Buffer.concat([Buffer.alloc(8), Buffer.from('mCurrentRecipe\0'), Buffer.alloc(12),
         Buffer.from('/Game/FactoryGame/Recipes/Smelter/Recipe_IngotIron.Recipe_IngotIron_C\0')]));
     }
-    const toc = Buffer.concat([i32(n), ...heads]);
-    const data = Buffer.concat([i32(n), ...bodies.map(b => Buffer.concat([i32(46), i32(0), i32(b.length), b]))]);
+    // and a splitter among them: the floor plan's parts count from the save too
+    heads.push(Buffer.concat([i32(1), str('/Game/FactoryGame/Buildable/Factory/CA_Splitter/Build_ConveyorAttachmentSplitter.Build_ConveyorAttachmentSplitter_C'),
+      str('Persistent_Level'), str('Persistent_Level:PersistentLevel.Build_ConveyorAttachmentSplitter_C_0'), i32(0), i32(1),
+      f32([0, 0, 0, 1, x * 100 + 300, y * 100, 0, 1, 1, 1]), i32(0)]));
+    bodies.push(Buffer.alloc(16));
+    const toc = Buffer.concat([i32(heads.length), ...heads]);
+    const data = Buffer.concat([i32(bodies.length), ...bodies.map(b => Buffer.concat([i32(46), i32(0), i32(b.length), b]))]);
     const level = Buffer.concat([i32(toc.length), i32(0), toc, i32(data.length), i32(0), data]);
     const tag = Buffer.alloc(4); tag.writeUInt32LE(0x9E2A83C1);
     return Buffer.concat([tag, Buffer.alloc(44), deflateSync(Buffer.concat([Buffer.alloc(30), level, Buffer.alloc(30)]))]);
@@ -1511,21 +1517,29 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       // the whole factory from empty, each block keeping pace with what feeds it
       assert.match(await page.locator('#fl-sum').innerText(), /from empty, all at 100% after \d+ s/);
       assert.match(await page.locator('#fl-insp').innerText(), /From empty, with what feeds it coming up too: at 100% after/);
-      assert.match(await page.locator('#fl-insp').innerText(), /MW · \d+ × Power Pole/);
+      assert.match(await page.locator('#fl-insp').innerText(), /⚡\s*[\d.,]+\s*MW/);
       // Tidy: everything laid out again, nothing off the floor, nothing over another
       await page.click('#fl-tidy');
       await page.waitForFunction(() => document.getElementById('fl-tidy').textContent === 'Tidy', null, { timeout: 60000 }); await sleep(300);
       const tidy = await page.locator('#fl-sum').innerText();
       assert.doesNotMatch(tidy, /not placed|off the floor/, tidy);
+      // what comes in and what goes out: a dock each, on the edge of a floor open to the outside
+      assert.ok(await page.locator('#fl-svg .fl-dock.in').count() > 0 && await page.locator('#fl-svg .fl-dock.out').count() > 0, 'docks');
       // nothing picked: what it takes to build besides the machines
       const parts = await page.locator('#fl-insp').innerText();
-      assert.match(parts, /To build, besides the machines[\s\S]*Belt Mk\.\d[\s\S]*Foundations[\s\S]*It takes[\s\S]*Concrete/, parts);
+      assert.match(parts, /To build, besides the machines[\s\S]*Belt Mk\.\d[\s\S]*Foundations[\s\S]*Concrete/, parts);
+      // the save's splitter counts by itself; a tick says the foundations are down
+      assert.match(parts, /Splitters\s*(1\/)?\d+\s*\(save\)/, parts);
+      await page.locator('#fl-insp [data-done="Foundation"]').check(); await sleep(300);
+      assert.match(await page.locator('#fl-insp').innerText(), /Still to get/);
       // saved with the factory, by itself
       await page.click('#fl-x'); await sleep(2500);
       const fl = (await api('/api/scenarios/plates')).floor_layout;
       assert.ok(fl && fl.floors.length >= 2 && fl.blocks.length >= lineN, JSON.stringify(fl));
       assert.equal(fl.fill_limit, 1);
       assert.ok(fl.parts && fl.parts.materials.Concrete > 0, JSON.stringify(fl.parts));   // the build sheet counts it
+      assert.deepEqual(fl.done, { Foundation: true });
+      assert.ok(fl.parts.rows.Foundation.n > 0, 'each part as a row: how many, what one takes');
     });
 
     await step('alternates you haven\'t unlocked, ranked across every saved factory', async () => {

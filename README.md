@@ -250,16 +250,21 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 - Manifolds that fill in your time: every machine takes a full stack of an
   input before it passes any on, so a manifold fills from the front and the
   last machine waits. Set Fill within (seconds) and the whole factory is
-  simulated from empty — each block fills only as fast as the blocks feeding
-  it come up — and every block splits itself so that all of it is at 100%
-  within your time: the cheapest split that does (fewest splitters and
+  simulated from empty, stage by stage — each block fills only as fast as the
+  blocks feeding it come up, and only once their items have come down the
+  belt (its routed length over that belt's speed); what a block can't pass on
+  backs up into its machines' output slots, a stack each, and a machine whose
+  slot is full stops — and every block splits itself so that all of it is at
+  100% within your time: the cheapest split that does (fewest splitters and
   mergers, and no faster belt for a balancer's loop), fed by an exact early
   split — a balancer of 1→2 and 1→3 splitters, and for 5, 7, 10… groups the
   spare outputs looped back through a merger so each group gets exactly its
-  share. A block fed by one that comes up late is split finer to keep pace.
+  share. A block fed by one that comes up late is split finer to keep pace;
+  when the time is down the belts, the slowest ways go onto your fastest belt
+  until it's in time.
   The balancer takes real room at the block's input end, drawn with an
   overhead belt to each group's start. Click a block for its split, when it
-  reaches 100%, its power and poles, and its outputs (the collector's belt,
+  reaches 100%, its power, and its outputs (the collector's belt,
   how mergers share it, a byproduct nothing here takes). Up top: from empty,
   how long until every machine anywhere runs at 100%
 - Sushi or dedicated: when a block's solid inputs fit one belt together, it
@@ -273,18 +278,26 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   a splitter where they part; a red mark where two items' belts cross. To
   another floor a belt rises in a lift at a spot free on every floor it
   passes; lifts of one item from one spot are one riser tapped at each floor
+- Docks: each item that comes in, and each that goes out, has its own dock on
+  the edge of a floor that opens to the outside (floor 1, or tick Outside
+  edges on the floors that do) — on the floor nearest what takes or makes it,
+  at the edge nearest them: where a train or truck station, or the belt from
+  one, meets the factory
 - Pipes and power: a pipe going up gets a pump for each head lift it climbs
   (Mk.1 20 m, Mk.2 50 m), one riser's worth; a block with a fluid input is
-  told to start from a Fluid Buffer. Each block has its power poles (a pole
-  for every few machines, by your tier) and its megawatts; up top, the whole
-  layout's, pumps included
+  told to start from a Fluid Buffer. Each block has its megawatts; up top,
+  the whole layout's, pumps included
 - What it takes to build: with nothing picked, the list of everything
   besides the machines — belt and lift metres by tier, pipe, splitters,
-  mergers, smart and programmable splitters, pumps, poles and power line,
-  foundations — and what all of it costs (Satisfactory 1.0 build costs, kept
-  in data/recipes_complete.yaml under logistics: edit one there if it's
-  off). Saved with the factory: the build sheet and What's left everywhere
-  count it with the machines. Hover a belt or a lift (or its link): what, how
+  mergers, smart and programmable splitters, pumps, foundations — and what
+  all of it costs (Satisfactory 1.0 build costs from the game's recipes,
+  under logistics: in data/recipes_complete.yaml; "read them from your
+  game…" takes the game's own CommunityResources/Docs/en-US.json and uses
+  its costs, belt speeds and pump head lift instead). Tick each part as it's
+  built; splitters, mergers, smart and programmable splitters, pumps and
+  fluid buffers your save has near the factory's machines count by
+  themselves. Saved with the factory: the build sheet and What's left
+  everywhere count what's still to build with the machines. Hover a belt or a lift (or its link): what, how
   much, from where to where, how many belts at your tier, how high, its
   pumps. Up top: floors, foundations, height, metres of belt, lifts,
   crossings, pumps, MW. Saved with the factory, undoable; it never makes it

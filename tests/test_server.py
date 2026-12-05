@@ -38,6 +38,7 @@ class _Temp(unittest.TestCase):
         server.BOARD_PATH = self.dir / ".data" / "board.yaml"
         server.UNLOCKED_PATH = self.dir / ".data" / "unlocked_alts.yaml"   # none: not yours
         server.SAVE_NODES_PATH = self.dir / ".data" / "save_nodes.json"
+        server.LOGISTICS_PATH = self.dir / ".data" / "logistics_costs.json"
         server.MAP_SETTINGS_PATH = self.dir / ".data" / "map_image.json"
         server.MAP_IMAGE_DIR = self.dir / ".data"
         server.BACKUP_DIR = self.dir / ".backups"
@@ -370,19 +371,22 @@ class Save(unittest.TestCase):
         heads = [actor(F + "SmelterMk1/Build_SmelterMk1.Build_SmelterMk1_C", smelter, 120, -40),
                  actor(F + "StorageContainerMk1/Build_StorageContainerMk1.Build_StorageContainerMk1_C", box, 0, 0),
                  struct.pack("<i", 0) + fstr("/Script/FactoryGame.FGInventoryComponent") + fstr("Persistent_Level")
-                 + fstr(box + ".StorageInventory") + struct.pack("<I", 0) + fstr(box)]
+                 + fstr(box + ".StorageInventory") + struct.pack("<I", 0) + fstr(box),
+                 actor(F + "CA_Splitter/Build_ConveyorAttachmentSplitter.Build_ConveyorAttachmentSplitter_C",
+                       "Persistent_Level:PersistentLevel.Build_ConveyorAttachmentSplitter_C_3", 125, -40)]
         stack = (b"/Game/FactoryGame/Resource/Parts/IronPlate/Desc_IronPlate.Desc_IronPlate_C\x00" + b"\x00" * 4
                  + b"\x09\x00\x00\x00NumItems\x00\x0c\x00\x00\x00IntProperty\x00" + b"\x04\x00\x00\x00" + b"\x00" * 5
                  + struct.pack("<i", 250))
         bodies = [b"\x00" * 8 + b"mCurrentRecipe\x00" + b"\x00" * 12 + b"/Game/FactoryGame/Recipes/Smelter/Recipe_IngotIron.Recipe_IngotIron_C\x00",
-                  b"\x00" * 16, b"mInventoryStacks\x00" + stack + stack]
-        toc = struct.pack("<i", 3) + b"".join(heads)
-        data = struct.pack("<i", 3) + b"".join(struct.pack("<iii", 46, 0, len(x)) + x for x in bodies)
+                  b"\x00" * 16, b"mInventoryStacks\x00" + stack + stack, b"\x00" * 16]
+        toc = struct.pack("<i", 4) + b"".join(heads)
+        data = struct.pack("<i", 4) + b"".join(struct.pack("<iii", 46, 0, len(x)) + x for x in bodies)
         level = (struct.pack("<ii", len(toc), 0) + toc + struct.pack("<ii", len(data), 0) + data)
         raw = struct.pack("<I", 0x9E2A83C1) + b"\x00" * 44 + zlib.compress(b"\x00" * 30 + level + b"\x00" * 30)
         got = supply.read(raw)
         self.assertEqual(got["machines"], [{"c": "Build_SmelterMk1", "r": "Recipe_IngotIron", "x": 120.0, "y": -40.0}])
         self.assertEqual(got["stock"], {"Desc_IronPlate": 500})
+        self.assertEqual(got["logistics"], [{"c": "Conveyor_Splitter", "x": 125.0, "y": -40.0}])   # a part the floor plan counts
         self.assertEqual(supply.recipe_keys()["Recipe_IngotIron"], "Iron_Ingot")
         self.assertEqual(supply.item_key("Desc_IronPlateReinforced", server.ALL_ITEMS), "Reinforced_Iron_Plate")
         self.assertEqual(supply.item_key("Desc_IronPlate", server.ALL_ITEMS), "Iron_Plate")
@@ -418,6 +422,54 @@ class BuildProgress(_Temp):
         self.assertEqual(p["spare"], 0)
         server.SAVE_NODES_PATH.write_text(json.dumps({"nodes": []}))      # a save from before: nothing to say
         self.assertFalse(server._build_progress()["read"])
+
+    def test_the_floor_plans_parts_count_too(self):
+        # splitters by its machines count for it, one far off doesn't; belts count as you tick them
+        import json, yaml
+        iron = [k for k, v in supply.map_nodes().items() if v["r"] == "Iron_Ore" and not v.get("w")]
+        a = supply.map_nodes()[iron[0]]
+        _solved(self, "west", resource_nodes=[{"resource": "Iron_Ore", "extractor": "Miner", "nodes": [iron[0]]}],
+                objective={"Iron_Ingot": 1})
+        d = yaml.safe_load((self.dir / "west.yaml").read_text())
+        d["floor_layout"] = {"floors": [{"w": 4, "d": 4}], "blocks": [], "done": {"belt:Mk1": True},
+                             "parts": {"materials": {}, "rows": {"Conveyor_Splitter": {"n": 5, "cost": {"Iron_Plate": 2, "Cable": 2}},
+                                                                 "belt:Mk1": {"n": 100, "cost": {"Iron_Plate": 0.5}}}}}
+        (self.dir / "west.yaml").write_text(yaml.safe_dump(d))
+        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "x.sav", "nodes": [iron[0]],
+            "machines": [["Smelter", "Iron_Ingot", a["x"] + 20, a["y"]]],
+            "logistics": [["Conveyor_Splitter", a["x"] + 25, a["y"]], ["Conveyor_Splitter", a["x"] + 30, a["y"] + 5],
+                          ["Conveyor_Splitter", a["x"] + 2000, a["y"]]]}))
+        west = server._build_progress()["factories"]["west"]
+        self.assertEqual(west["parts"], {"Conveyor_Splitter": [5, 2], "belt:Mk1": [100, 100]})
+        self.assertEqual(west["parts_got"], {"Conveyor_Splitter": 2})
+        smelter = (server.MACHINE_META["Smelter"]["build_cost"]).get("Cable", 0) * (west["machines_left"].get("Smelter", 0))
+        self.assertEqual(west["materials_left"].get("Cable", 0), smelter + 6)          # 3 splitters still to build
+
+    def test_costs_from_the_games_own_file(self):
+        # the game's Docs (UTF-16): building recipes, belt speeds, a pump's head lift
+        docs = [{"NativeClass": "/Script/CoreUObject.Class'/Script/FactoryGame.FGRecipe'", "Classes": [
+                    {"ClassName": "Recipe_ConveyorBeltMk1_C", "mIngredients": "((ItemClass=\"/Script/Engine.BlueprintGeneratedClass'/Game/FactoryGame/Resource/Parts/IronPlate/Desc_IronPlate.Desc_IronPlate_C'\",Amount=3))"},
+                    {"ClassName": "Recipe_ConveyorAttachmentSplitter_C", "mIngredients": "((ItemClass=\"/x/Desc_IronPlate.Desc_IronPlate_C'\",Amount=4),(ItemClass=\"/x/Desc_Cable.Desc_Cable_C'\",Amount=1))"},
+                    {"ClassName": "Recipe_IngotIron_C", "mIngredients": "((ItemClass=\"/x/Desc_OreIron.Desc_OreIron_C'\",Amount=1))"}]},
+                {"NativeClass": "x", "Classes": [{"ClassName": "Build_ConveyorBeltMk1_C", "mSpeed": "120.000000"},
+                                                 {"ClassName": "Build_PipelinePumpMk2_C", "mDesignHeadLift": "5000.000000"}]}]
+        raw = json.dumps(docs).encode("utf-16")
+        got = supply.logistics_from(raw, server.ALL_ITEMS)
+        self.assertEqual(got["belt_per_m"], {"Mk1": {"Iron_Plate": 1.5}})
+        self.assertEqual(got["parts"]["Conveyor_Splitter"], {"cost": {"Iron_Plate": 4, "Cable": 1}})
+        self.assertEqual(got["parts"]["Pipeline_Pump_Mk2"], {"head_m": 50.0})
+        self.assertEqual(got["belt_speed_mps"], {"Mk1": 1.2})
+        with self.assertRaises(ValueError):
+            supply.logistics_from(b"not json", server.ALL_ITEMS)
+        # kept as yours, over the game data's
+        server.LOGISTICS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        server.LOGISTICS_PATH.write_text(json.dumps({**got, "_file": "en-US.json"}))
+        mine = server._logistics()
+        self.assertEqual(mine["belt_per_m"]["Mk1"], {"Iron_Plate": 1.5})
+        self.assertEqual(mine["belt_per_m"]["Mk3"], network.LOGISTICS["belt_per_m"]["Mk3"])
+        self.assertEqual(mine["parts"]["Pipeline_Pump_Mk2"]["head_m"], 50.0)
+        self.assertEqual(mine["parts"]["Pipeline_Pump_Mk2"]["cost"], network.LOGISTICS["parts"]["Pipeline_Pump_Mk2"]["cost"])
+        self.assertEqual(mine["from_game"], "en-US.json")
 
 
 # ── The Blackboard's data: cards, flows, power, the build list, planning a network ──

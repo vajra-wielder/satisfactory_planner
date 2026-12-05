@@ -121,7 +121,7 @@ def _build_boot_bytes():
         "fluids":       sorted(network.FLUIDS),
         "machine_size": {m: v.get("size_m") for m, v in MACHINE_META.items() if v.get("size_m")},
         "stacks":       network.STACK,
-        "logistics":    network.LOGISTICS,      # belts, lifts, pipes, splitters, pumps, poles: what they take to build          # items per stack (100 when not listed): what an input slot holds
+        "logistics":    _logistics(),           # belts, lifts, pipes, splitters, pumps: what they take to build, how fast belts run
     }, default=str).encode()
 
 # Cache the last solved scenario so /api/duals can re-use it without re-solving.
@@ -199,7 +199,8 @@ def _clean_layout(v):
     them (whole metres, a quarter turn 0–3). None if there's nothing to keep."""
     if not isinstance(v, dict):
         return None
-    floors = [{"w": int(min(60, max(1, _num(f.get("w"), 12, 1)))), "d": int(min(60, max(1, _num(f.get("d"), 12, 1))))}
+    floors = [{"w": int(min(60, max(1, _num(f.get("w"), 12, 1)))), "d": int(min(60, max(1, _num(f.get("d"), 12, 1)))),
+               **({"outside": True} if f.get("outside") is True else {})}      # opens to the outside: docks on its edges
               for f in (v.get("floors") if isinstance(v.get("floors"), list) else []) if isinstance(f, dict)][:20]
     if not floors:
         return None
@@ -220,6 +221,18 @@ def _clean_layout(v):
         mats = {str(k): int(math.ceil(_num(a, 0, 0))) for k, a in list(parts["materials"].items())[:200]
                 if isinstance(k, str) and _num(a, 0, 0) > 0}
         out["parts"] = {"materials": mats, "mw": round(_num(parts.get("mw"), 0, 0), 1)}
+        rows = {}                                  # each part: how many (or metres), and what one takes
+        for k, r in list((parts.get("rows") or {}).items())[:60]:
+            if isinstance(k, str) and len(k) <= 40 and isinstance(r, dict) and _num(r.get("n"), 0, 0) > 0:
+                cost = {str(i): _num(a, 0, 0) for i, a in list((r.get("cost") or {}).items())[:12] if _num(a, 0, 0) > 0}
+                rows[k] = {"n": round(_num(r.get("n"), 0, 0), 1), "cost": cost}
+        if rows:
+            out["parts"]["rows"] = rows
+    done = v.get("done")                           # the parts you've ticked as built
+    if isinstance(done, dict):
+        d = {k: True for k, x in list(done.items())[:60] if isinstance(k, str) and len(k) <= 40 and x is True}
+        if d:
+            out["done"] = d
     if _num(v.get("fill_limit"), 0, 0) > 0:      # seconds a manifold may take to reach 100%
         out["fill_limit"] = round(_num(v.get("fill_limit"), 0, 0), 1)
     return out
@@ -834,12 +847,31 @@ def _build_progress() -> dict:
             d = min((math.hypot(bx - x, by_ - y) for x, y in lines[li]["pts"]), default=1e9)
             pairs.append((d, bi, li))
     pairs.sort()
-    used = set()
+    used, at = set(), []
     for d, bi, li in pairs:
         ln = lines[li]
         if bi not in used and ln["built"] < ln["need"]:
             ln["built"] += 1
             used.add(bi)
+            at.append((rows[bi][2], rows[bi][3], ln["key"]))
+    # the floor plan's parts: each splitter, merger, pump… in the save counts for the factory whose
+    # machines stand nearest (within 150 m); its belts, lifts, pipes and foundations: as you tick them
+    got: dict = {}
+    for part, x, y in sv.get("logistics") or []:
+        near = min(at, key=lambda m: math.hypot(m[0] - x, m[1] - y), default=None)
+        if near and math.hypot(near[0] - x, near[1] - y) <= 150:
+            got.setdefault(near[2], {})[part] = got.setdefault(near[2], {}).get(part, 0) + 1
+    for key, data, _ in saved:
+        fl = data.get("floor_layout") or {}
+        rows_ = (fl.get("parts") or {}).get("rows") or {}
+        done, f = fl.get("done") or {}, out[key]
+        f["parts"], f["parts_got"] = {}, got.get(key, {})       # against its plan's parts; and all the save has near it
+        for k, r in rows_.items():
+            need = r.get("n", 0)
+            built = need if done.get(k) else min(need, got.get(key, {}).get(k, 0))
+            f["parts"][k] = [need, built]
+            for it, a in (r.get("cost") or {}).items():
+                f["materials_left"][it] = f["materials_left"].get(it, 0) + a * (need - built)
     for ln in lines:
         f = out[ln["key"]]
         need, got = f["lines"].get(ln["r"], [0, 0])
@@ -1425,6 +1457,25 @@ def _backup_restore(raw: bytes) -> dict:
 # Nodes a game save already mines (supply.py) and a map picture to draw the
 # nodes on — both yours, kept in data/ (git-ignored).
 SAVE_NODES_PATH = HERE / "data" / "save_nodes.json"
+LOGISTICS_PATH = HERE / "data" / "logistics_costs.json"   # build costs read from your game's own files
+
+
+def _logistics() -> dict:
+    """What belts, lifts, pipes, splitters, pumps and foundations take to build:
+    the game data's, with what was read from your game's files over it."""
+    out = json.loads(json.dumps(network.LOGISTICS))
+    try:
+        mine = json.loads(LOGISTICS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return out
+    for k, v in mine.items():
+        if k == "parts":
+            for name, p in v.items():
+                out.setdefault("parts", {}).setdefault(name, {}).update(p)
+        elif isinstance(v, dict):
+            out.setdefault(k, {}).update(v)
+    out["from_game"] = mine.get("_file", "your game's files")
+    return out
 MAP_IMAGE_DIR = HERE / "data"
 MAP_SETTINGS_PATH = HERE / "data" / "map_image.json"
 _IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
@@ -2361,6 +2412,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {**out, "backups": _backups()})
             return
 
+        if path == "/api/game-docs":
+            # the game's own recipes (CommunityResources/Docs/en-US.json): what belts, lifts… cost
+            length = int(self.headers.get("Content-Length", 0))
+            if length > 64 * 1024 * 1024:
+                self._json(400, {"error": "Too big for the game's Docs file."})
+                return
+            try:
+                got = supply.logistics_from(self.rfile.read(length), ALL_ITEMS + ["AI_Limiter", "Computer", "Modular_Frame", "Motor"])
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+                return
+            got["_file"] = self.headers.get("X-File-Name", "") or "your game's files"
+            LOGISTICS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            LOGISTICS_PATH.write_text(json.dumps(got), encoding="utf-8")
+            self._json(200, {"logistics": _logistics(),
+                             "read": sum(len(got.get(k, {})) for k in ("belt_per_m", "lift_per_m", "pipe_per_m", "parts"))})
+            return
+
         if path == "/api/save-file":
             # The raw .sav: mark the nodes it already mines
             length = int(self.headers.get("Content-Length", 0))
@@ -2384,9 +2453,11 @@ class Handler(BaseHTTPRequestHandler):
                    # one short row per machine: [machine, recipe, x, y]
                    "machines": [[supply.MACHINES[b["c"]], rk.get(b["r"]), b["x"], b["y"]]
                                 for b in sv["machines"] if b["c"] in supply.MACHINES],
+                   # splitters, mergers, pumps…: [part, x, y]
+                   "logistics": [[b["c"], b["x"], b["y"]] for b in sv.get("logistics") or []],
                    "stock": stock}
             SAVE_NODES_PATH.write_text(json.dumps(out), encoding="utf-8")
-            self._json(200, {**{k: v for k, v in out.items() if k not in ("machines", "stock")},
+            self._json(200, {**{k: v for k, v in out.items() if k not in ("machines", "stock", "logistics")},
                              "built": len(out["machines"]), "changes": _unlock_changes(out["unlocks"])})
             return
 

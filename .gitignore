@@ -19,6 +19,7 @@ data/blackboard.yaml
 # What you have unlocked (miner tier) — yours, like the board
 data/progress.yaml
 data/save_nodes.json
+data/logistics_costs.json
 data/map_image.*
 data/map_game.*
 scenarios/.history/
