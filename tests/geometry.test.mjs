@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { design, parseSplit, splitBelt, splitSVG, streamCount, feedPattern,
-         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, planGroups, balancer } from '../frontend/geometry.js';
+         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, planGroups, balancer, simulateFactory, groupSizes } from '../frontend/geometry.js';
 
 // ── Belt splits ──
 const ev = t => { const v = Number(t); return Number.isFinite(v) ? v : null; };
@@ -179,4 +179,34 @@ test('the planner splits by itself to fill within any limit — a balancer when 
   assert.equal(planGroups(7, [{ per: 30, hold: 100 }], 0).t, 0);
   // more than a belt: at least a group a belt
   assert.ok(planGroups(8, six, 1e9, 2).k >= 2);
+});
+
+test('a split that would need a faster belt for its loop gives way to one that does not', () => {
+  const ins = [{ per: 4, hold: 50 }], n = 30;
+  const t5 = simulateFill(groupTree(Array(n).fill(4), groupSizes(n, 5)).node, 120, { hold: 50, dt: 1 }).t;
+  const plain = planGroups(n, ins, t5 + 1, 1, { dt: 1 });
+  assert.equal(plain.k, 5);                         // fewest groups: 5 of 6, one output looped back
+  const score = (k, bal) => (bal.loop ? 1000 : 0) + bal.splitters + bal.mergers + k / 2;
+  const cheap = planGroups(n, ins, t5 + 1, 1, { dt: 1, score });
+  assert.ok(cheap.t <= t5 + 1 && cheap.bal.loop === 0, JSON.stringify(cheap));
+  assert.equal(cheap.k, 6);                         // 6 of 5: 1→2 then 1→3, exact, nothing looped
+  // uneven groups on exact shares are no good: the small ones bank, the big ones starve
+  assert.ok(simulateFill(groupTree(Array(10).fill(12), [2, 2, 2, 2, 1, 1]).node, 120, { hold: 200, dt: 1 }).t > 600);
+});
+
+test('a factory comes up as what feeds it does: a block waits for the one upstream', () => {
+  // smelters: ore from outside → ingots; constructors: ingots → rods
+  const smelt = { n: 4, ins: [{ item: 'ore', per: 30, hold: 100 }], outs: { ingot: 30 } };
+  const rods = { n: 8, ins: [{ item: 'ingot', per: 15, hold: 100 }], outs: { rod: 15 } };
+  const feeds = [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: 1, item: 'ingot', from: 0, share: 1 }];
+  const r = simulateFactory([smelt, rods], feeds);
+  const alone = simulateFill(manifoldTree(Array(4).fill(30)), 120, { hold: 100, dt: 1 }).t;
+  assert.ok(Number.isFinite(r.t) && r.done[0] <= r.t && r.done[1] === r.t, JSON.stringify(r));
+  assert.ok(Math.abs(r.done[0] - alone) <= 2, `the first block alone: ${r.done[0]} ≈ ${alone}`);
+  assert.ok(r.done[1] > r.done[0], 'the rods wait for the ingots');
+  // split exactly (a group each), the rods keep pace: at 100% soon after the smelters
+  const split = simulateFactory([{ ...smelt, ins: [{ ...smelt.ins[0], sizes: [1, 1, 1, 1] }] }, { ...rods, ins: [{ ...rods.ins[0], sizes: Array(8).fill(1) }] }], feeds);
+  assert.ok(split.t <= 2, JSON.stringify(split));
+  // short of what it takes: never
+  assert.equal(simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 100 }], { max: 600 }).t, Infinity);
 });

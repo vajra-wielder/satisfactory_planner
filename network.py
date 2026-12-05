@@ -44,6 +44,7 @@ STACK = dict(_RAW.get("stack_sizes") or {})
 VEHICLES = dict(_RAW.get("vehicles") or {})
 META = dict(_RAW.get("machine_meta") or {})
 TRANSPORT = dict(_RAW.get("transport") or {})
+LOGISTICS = dict(_RAW.get("logistics") or {})
 
 _SHOW = 0.01      # flows and recipes below this (per min / machines) are numeric dust
 _SHOW_FLOW = 0.05 # a shipment below this per min is not worth a car

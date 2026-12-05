@@ -191,6 +191,10 @@ class FloorLayout(_Temp):
         self.assertEqual(fl["blocks"][0], {"id": 1, "line": "Iron_Plate", "floor": 1, "x": 4, "y": -2, "count": 1, "cols": 3, "rot": 3})
         self.assertEqual([b["line"] for b in fl["blocks"]], ["Iron_Plate", "Iron_Rod"])
         self.assertIsNone(server._clean_scenario({"name": "f", "floor_layout": "junk"})["floor_layout"])
+        # what the layout takes besides the machines: whole items, nothing else kept
+        fl = server._clean_scenario({"name": "f", "floor_layout": {"floors": [{"w": 4, "d": 4}], "blocks": [],
+            "parts": {"materials": {"Iron_Plate": 12.2, "Concrete": 0, "x": "y"}, "mw": 3.14159, "junk": 1}}})["floor_layout"]
+        self.assertEqual(fl["parts"], {"materials": {"Iron_Plate": 13}, "mw": 3.1})
         # where it's built isn't what it makes: the plan's signature doesn't change
         a = solver.Scenario(name="f", objective={"Iron_Plate": 1})
         self.assertEqual(server._signature(a), server._signature(a))
@@ -494,6 +498,16 @@ class Cards(_Temp):
         rows = {r["key"]: r for r in server._build_list()}
         self.assertGreater(rows["iron"]["machines"].get("Smelter", 0), 0)
         self.assertGreater(rows["iron"]["materials"].get("Iron_Rod", 0), 0)   # constructors cost rods
+        # its floor plan's belts, splitters, poles… count too, and it isn't solved again for them
+        import yaml
+        d = yaml.safe_load((self.dir / "iron.yaml").read_text())
+        before = rows["iron"]["materials"]
+        d["floor_layout"] = {"floors": [{"w": 4, "d": 4}], "blocks": [], "parts": {"materials": {"Iron_Plate": 40, "Concrete": 80}, "mw": 2}}
+        (self.dir / "iron.yaml").write_text(yaml.safe_dump(d))
+        after = {r["key"]: r for r in server._build_list()}["iron"]
+        self.assertTrue(after["solved"])
+        self.assertEqual(after["materials"].get("Concrete", 0), before.get("Concrete", 0) + 80)
+        self.assertEqual(after["materials"].get("Iron_Plate", 0), before.get("Iron_Plate", 0) + 40)
 
     def test_outputs_offer_what_is_left(self):
         o = server._factory_outputs()

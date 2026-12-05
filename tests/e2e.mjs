@@ -1487,6 +1487,9 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       assert.doesNotMatch(sum, /not placed/, sum);
       await page.click('#fl-tabs [data-f="1"]'); await sleep(300);
       assert.ok(await page.locator('#fl-svg .fl-lift').count() > 0, 'a lift where a belt comes up');
+      // every floor in one drawing, side by side, a lift a link from floor to floor
+      assert.equal(await page.locator('#fl-svg .fl-floor').count(), await page.locator('#fl-tabs button').count());
+      assert.ok(await page.locator('#fl-svg .fl-link').count() > 0, 'lifts linked across floors');
       assert.ok(await page.locator('#fl-svg .fl-r').count() > 0, 'a belt on the way');
       // hover a belt: what it carries, from where to where, how many belts
       await page.locator('#fl-svg .fl-r').first().dispatchEvent('mousemove', { bubbles: true, clientX: 400, clientY: 300 }); await sleep(150);
@@ -1505,12 +1508,24 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       const insp = await page.locator('#fl-insp').innerText();
       assert.match(insp, /Split early into[\s\S]*every machine at 100% after 0 s/, insp);
       assert.ok(await page.locator('#fl-svg .fl-split').count() > 0, 'early splitters drawn');
-      assert.match(await page.locator('#fl-sum').innerText(), /every machine at 100% within 0 s/);
+      // the whole factory from empty, each block keeping pace with what feeds it
+      assert.match(await page.locator('#fl-sum').innerText(), /from empty, all at 100% after \d+ s/);
+      assert.match(await page.locator('#fl-insp').innerText(), /From empty, with what feeds it coming up too: at 100% after/);
+      assert.match(await page.locator('#fl-insp').innerText(), /MW · \d+ × Power Pole/);
+      // Tidy: everything laid out again, nothing off the floor, nothing over another
+      await page.click('#fl-tidy');
+      await page.waitForFunction(() => document.getElementById('fl-tidy').textContent === 'Tidy', null, { timeout: 60000 }); await sleep(300);
+      const tidy = await page.locator('#fl-sum').innerText();
+      assert.doesNotMatch(tidy, /not placed|off the floor/, tidy);
+      // nothing picked: what it takes to build besides the machines
+      const parts = await page.locator('#fl-insp').innerText();
+      assert.match(parts, /To build, besides the machines[\s\S]*Belt Mk\.\d[\s\S]*Foundations[\s\S]*It takes[\s\S]*Concrete/, parts);
       // saved with the factory, by itself
       await page.click('#fl-x'); await sleep(2500);
       const fl = (await api('/api/scenarios/plates')).floor_layout;
       assert.ok(fl && fl.floors.length >= 2 && fl.blocks.length >= lineN, JSON.stringify(fl));
       assert.equal(fl.fill_limit, 1);
+      assert.ok(fl.parts && fl.parts.materials.Concrete > 0, JSON.stringify(fl.parts));   // the build sheet counts it
     });
 
     await step('alternates you haven\'t unlocked, ranked across every saved factory', async () => {

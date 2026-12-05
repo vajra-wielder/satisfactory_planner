@@ -2960,6 +2960,41 @@ node_resources: [Iron_Ore, Copper_Ore, Limestone, Coal, Caterium_Ore, Raw_Quartz
 transport:
   belts: {Mk1: 60, Mk2: 120, Mk3: 270, Mk4: 480, Mk5: 780, Mk6: 1200}
   pipes: {Mk1: 300, Mk2: 600}
+# What the floor planner builds besides machines (Satisfactory 1.0 build
+# costs, from the game's recipes as best known; edit here if one is off).
+# belt/lift/pipe: per metre of belt, of lift height, of pipe.
+logistics:
+  belt_per_m:
+    Mk1: {Iron_Plate: 0.5}
+    Mk2: {Reinforced_Iron_Plate: 0.5}
+    Mk3: {Steel_Beam: 0.5}
+    Mk4: {Encased_Industrial_Beam: 0.5}
+    Mk5: {Alclad_Aluminum_Sheet: 0.5}
+    Mk6: {Ficsite_Trigon: 0.5, Time_Crystal: 0.5}
+  lift_per_m:
+    Mk1: {Iron_Plate: 0.5}
+    Mk2: {Reinforced_Iron_Plate: 0.5}
+    Mk3: {Steel_Beam: 0.5}
+    Mk4: {Encased_Industrial_Beam: 0.5}
+    Mk5: {Alclad_Aluminum_Sheet: 0.5}
+    Mk6: {Ficsite_Trigon: 0.5, Time_Crystal: 0.5}
+  pipe_per_m:
+    Mk1: {Copper_Sheet: 0.5}
+    Mk2: {Copper_Sheet: 0.5, Plastic: 0.5}
+  wire_per_m: {Wire: 0.04}            # power line; one span reaches 100 m
+  wire_reach_m: 100
+  parts:
+    Conveyor_Splitter: {cost: {Iron_Plate: 2, Cable: 2}, size_m: 4}
+    Conveyor_Merger: {cost: {Iron_Plate: 2, Iron_Rod: 2}, size_m: 4}
+    Smart_Splitter: {cost: {Reinforced_Iron_Plate: 2, Rotor: 2, AI_Limiter: 1}, size_m: 4}
+    Programmable_Splitter: {cost: {Supercomputer: 1, Heavy_Modular_Frame: 1, Motor: 1}, size_m: 4}
+    Pipeline_Pump_Mk1: {cost: {Copper_Sheet: 2, Rotor: 2}, power_mw: 4, head_m: 20}
+    Pipeline_Pump_Mk2: {cost: {Motor: 2, Encased_Industrial_Beam: 4}, power_mw: 8, head_m: 50}
+    Fluid_Buffer: {cost: {Copper_Sheet: 10, Iron_Plate: 5}, m3: 400}
+    Power_Pole_Mk1: {cost: {Wire: 3, Iron_Rod: 1, Concrete: 3}, links: 4}
+    Power_Pole_Mk2: {cost: {Quickwire: 6, Iron_Rod: 2, Concrete: 6}, links: 7}
+    Power_Pole_Mk3: {cost: {High_Speed_Connector: 2, Steel_Pipe: 2, Rubber: 3}, links: 10}
+    Foundation: {cost: {Concrete: 5}, size_m: [8, 8, 1]}
 # Items per stack (game data); fluids travel in fluid cars or packaged.
 # Items not listed stack to 100.
 stack_sizes:

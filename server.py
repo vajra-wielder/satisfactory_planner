@@ -120,7 +120,8 @@ def _build_boot_bytes():
         "transport":    network.TRANSPORT,
         "fluids":       sorted(network.FLUIDS),
         "machine_size": {m: v.get("size_m") for m, v in MACHINE_META.items() if v.get("size_m")},
-        "stacks":       network.STACK,          # items per stack (100 when not listed): what an input slot holds
+        "stacks":       network.STACK,
+        "logistics":    network.LOGISTICS,      # belts, lifts, pipes, splitters, pumps, poles: what they take to build          # items per stack (100 when not listed): what an input slot holds
     }, default=str).encode()
 
 # Cache the last solved scenario so /api/duals can re-use it without re-solving.
@@ -214,6 +215,11 @@ def _clean_layout(v):
                        **({"sushi": True} if b.get("sushi") is True else {}),
                        "rot": int(_num(b.get("rot"), 0, 0)) % 4})
     out = {"floors": floors, "blocks": blocks[:500]}
+    parts = v.get("parts")                       # what the layout takes to build besides the machines
+    if isinstance(parts, dict) and isinstance(parts.get("materials"), dict):
+        mats = {str(k): int(math.ceil(_num(a, 0, 0))) for k, a in list(parts["materials"].items())[:200]
+                if isinstance(k, str) and _num(a, 0, 0) > 0}
+        out["parts"] = {"materials": mats, "mw": round(_num(parts.get("mw"), 0, 0), 1)}
     if _num(v.get("fill_limit"), 0, 0) > 0:      # seconds a manifold may take to reach 100%
         out["fill_limit"] = round(_num(v.get("fill_limit"), 0, 0), 1)
     return out
@@ -749,7 +755,8 @@ def _power(data: dict, result) -> dict:
 
 def _build_list() -> list:
     """Per saved factory: the machines its plan needs, its extractors, and what
-    they take to build (no belts, pipes or stations)."""
+    they take to build (with what its floor plan lays: belts, lifts, splitters,
+    pumps, poles, foundations; no stations)."""
     saved, _ = _saved_factories(stale_ok=True)
     out = []
     for key, data, result in saved:
@@ -758,6 +765,8 @@ def _build_list() -> list:
             machines[f["machine"]] = machines.get(f["machine"], 0) + int(f.get("machines_final") or 0)
         ex = supply.extractor_build(data)
         cost = dict((result or {}).get("build_cost") or {})
+        for it, a in (((data.get("floor_layout") or {}).get("parts") or {}).get("materials") or {}).items():
+            cost[it] = cost.get(it, 0) + a          # belts, lifts, splitters, poles… of its floor plan
         for e in ex.values():
             for it, a in e["cost"].items():
                 cost[it] = cost.get(it, 0) + a

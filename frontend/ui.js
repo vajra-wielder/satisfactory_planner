@@ -160,8 +160,10 @@ export function renderBuildCost(fresh = false) {
   }
   // this factory, from the last solve: its machines, extractors and what they take
   const self = { key: '@self', name: BC_NAME || 'This factory', machines: {}, extractors: {}, materials: { ...(RESULT?.build_cost ?? {}) },
+    // and what its floor plan lays besides the machines
     shards: RESULT?.build_cost_shards ?? 0, sloops: RESULT?.build_cost_sloops ?? 0, solved: !!RESULT?.flows?.length };
   (RESULT?.flows || []).forEach(f => { self.machines[f.machine] = (self.machines[f.machine] || 0) + (f.machines_final || 0); });
+  if (self.solved) Object.entries(SC.floor_layout?.parts?.materials || {}).forEach(([k, v]) => { self.materials[k] = (self.materials[k] || 0) + v; });
   Object.entries(RESULT?.extractor_build ?? {}).forEach(([m, e]) => {
     self.extractors[m] = e.count;
     Object.entries(e.cost || {}).forEach(([k, v]) => { self.materials[k] = (self.materials[k] || 0) + v; });
@@ -617,9 +619,9 @@ export function carrier(item, rate) {
   const best = fluid ? tiers[tiers.length - 1] : (tiers.find(([t]) => t === PROGRESS.belt) || tiers[tiers.length - 1]);
   const fits = tiers.find(([, c]) => c >= rate - 1e-9 && c <= best[1]);
   const kind = fluid ? 'pipe' : 'belt';
-  if (fits) return { label: `${fits[0].replace('Mk', 'Mk.')} ${kind}`, n: 1, cap: fits[1] };
+  if (fits) return { label: `${fits[0].replace('Mk', 'Mk.')} ${kind}`, n: 1, cap: fits[1], tier: fits[0], fluid };
   const n = Math.ceil(rate / best[1] - 1e-9);
-  return { label: `${n} × ${best[0].replace('Mk', 'Mk.')} ${kind}s`, n, cap: best[1], over: true };
+  return { label: `${n} × ${best[0].replace('Mk', 'Mk.')} ${kind}s`, n, cap: best[1], over: true, tier: best[0], fluid };
 }
 
 // Build order: a line comes after the lines that make what it takes
@@ -667,7 +669,7 @@ export function linesHTML() {
   };
   return `<div class="bc-h bc-top"><span>Lines — what to place, in order</span><button class="bsm act" id="bs-plan" title="Drop the lines onto floors: their machines at real size, the belts and lifts between them, the room it takes">📐 Floor planner</button></div>`
     + (fl => `<div class="n-hint" style="margin:-2px 0 4px">${fl?.blocks?.length
-      ? `Laid out on ${fl.floors.length} floor${fl.floors.length > 1 ? 's' : ''} — ${fl.floors.reduce((a, f) => a + f.w * f.d, 0)} foundations`
+      ? `Laid out on ${fl.floors.length} floor${fl.floors.length > 1 ? 's' : ''} — ${fl.floors.reduce((a, f) => a + f.w * f.d, 0)} foundations${fl.parts ? `; its belts, lifts, splitters and poles are in the materials${fl.parts.mw ? ` · ${Math.round(fl.parts.mw)} MW` : ''}` : ''}`
       : 'Not laid out yet — 📐 drops the lines onto floors'}</div>`)(SC.floor_layout) + ordered(flows).map((f, li) => {
     const c = mCol(f.machine), k = clocks(f);
     const io = (items, dir) => Object.entries(items || {}).filter(([, r]) => r > 1e-6).map(([it, r]) => {

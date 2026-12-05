@@ -421,6 +421,25 @@ export function groupTree(needs, sizes) {
   return { node: groups.length === 1 ? groups[0] : { s: groups }, splitters: bal.splitters, bal };
 }
 
+/** Pour f items/s into a tree for one step of dt s: a splitter shares evenly
+ *  among the outputs that can still take; a machine takes up to its need plus
+ *  what fills its slot to `hold`. Sets each machine's _in; → what was taken. */
+function pour(n, f, hold, dt) {
+  const cap = x => (x.m != null ? x.m / 60 + (hold - x._b) / dt : x.s.reduce((a, k) => a + cap(k), 0));
+  if (n.m != null) { const t = Math.min(f, cap(n)); n._in = t; return t; }
+  let left = f, open = [...n.s], taken = 0;
+  const caps = new Map(open.map(k => [k, cap(k)]));
+  for (;;) {                       // even shares; one that can't take its share takes what it can, the rest share the remainder
+    const share = left / open.length, small = open.filter(k => caps.get(k) < share - 1e-12);
+    if (!small.length) break;
+    small.forEach(k => { const t = pour(k, caps.get(k), hold, dt); taken += t; left -= t; });
+    open = open.filter(k => !small.includes(k));
+    if (!open.length) return taken;
+  }
+  open.forEach(k => { taken += pour(k, left / open.length, hold, dt); });
+  return taken;
+}
+
 /** Simulate a tree fed `rate`/min from empty: each machine takes one full stack
  *  (`hold` items) into its input slot before items pass it by; it takes up to its need plus
  *  what fills its slot. Returns {t: seconds until every machine runs at 100%
@@ -431,21 +450,7 @@ export function simulateFill(tree, rate, { hold = 100, dt = 0.25, max = 3600, se
   const walk = n => { if (n.m != null) { n._b = 0; n._in = 0; leaves.push(n); } else n.s.forEach(walk); };
   walk(tree);
   const needAll = leaves.reduce((a, l) => a + l.m, 0);
-  const cap = n => (n.m != null ? n.m / 60 + (hold - n._b) / dt : n.s.reduce((a, k) => a + cap(k), 0));
-  const give = (n, f) => {
-    if (n.m != null) { const t = Math.min(f, cap(n)); n._in = t; return t; }
-    let left = f, open = [...n.s], taken = 0;
-    const caps = new Map(open.map(k => [k, cap(k)]));
-    for (;;) {                       // even shares; one that can't take its share takes what it can, the rest share the remainder
-      const share = left / open.length, small = open.filter(k => caps.get(k) < share - 1e-12);
-      if (!small.length) break;
-      small.forEach(k => { const t = give(k, caps.get(k)); taken += t; left -= t; });
-      open = open.filter(k => !small.includes(k));
-      if (!open.length) return taken;
-    }
-    open.forEach(k => { taken += give(k, left / open.length); });
-    return taken;
-  };
+  const give = (n, f) => pour(n, f, hold, dt);
   let t = 0, lastShort = 0, first = null;
   while (t < max) {
     leaves.forEach(l => { l._in = 0; });
@@ -488,14 +493,69 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
   const k0 = Math.max(1, Math.min(n, min)), now = limit === null || !(limit >= 0) ? timeOf(k0) : trial(k0);   // over the limit: Infinity will do
   const pick = (k, t) => ({ k, sizes: groupSizes(n, k), t, now, bal: balancer(k) });
   if (!(limit >= 0) || limit === null || now <= limit) return pick(k0, now);
-  // the biggest group decides: try each biggest-group size from large to small
-  let lastK = k0;
-  for (let g = Math.ceil(n / k0) - 1; g >= 1; g--) {
-    const k = Math.max(k0, Math.ceil(n / g));
-    if (k === lastK) continue;
-    lastK = k;
+  // candidates: each biggest-group size (it decides), and every count that
+  // splits exactly (2s and 3s: no loop back), fewest first
+  const ks = new Set();
+  for (let g = Math.ceil(n / k0) - 1; g >= 1; g--) ks.add(Math.max(k0, Math.ceil(n / g)));
+  for (let k = k0 + 1; k <= n; k++) if (evenSplit(k)) ks.add(k);
+  const order = [...ks].filter(k => k > k0).sort((a, b) => a - b);
+  // the first that makes it; with opts.score (k, balancer) → cost, also the
+  // next few that make it, and the cheapest of them (say, one that needs no
+  // faster belt for its loop)
+  let best = null, after = 0;
+  for (const k of order) {
+    if (best && (!opts.score || ++after > 4)) break;
     const t = trial(k);
-    if (t <= limit) return pick(k, t);
+    if (t > limit) continue;
+    const c = opts.score ? opts.score(k, balancer(k)) : 0;
+    if (!best || c < best.c - 1e-9) best = { k, t, c };
   }
-  return pick(n, trial(n));
+  return best ? pick(best.k, best.t) : pick(n, trial(n));
+}
+
+/** A whole factory starting from empty: every block's machines take their
+ *  inputs as the blocks upstream make them, so a block fills only as fast as
+ *  what feeds it comes up. blocks: [{n, ins: [{item, per, hold, sizes, fluid}],
+ *  outs: {item: per a machine /min}}]; feeds: [{to, item, from (a block's index,
+ *  or -1: from outside, at `rate` /min from the start), share (of what `from`
+ *  makes of it)}]. A machine runs as far as its scarcest input lets it, takes
+ *  up to a stack of each into its slots, and passes on what it makes.
+ *  → {t: s until every machine runs at 100% for good, done: [s per block]} */
+export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle = 15 } = {}) {
+  const B = blocks.map(b => {
+    const ins = b.ins.map(x => {
+      if (x.fluid) return { ...x };
+      const needs = Array(b.n).fill(x.per), sizes = x.sizes || [b.n];
+      const tree = sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs), leaves = [];
+      const walk = nd => { if (nd.m != null) { nd._b = 0; nd._in = 0; leaves.push(nd); } else nd.s.forEach(walk); };
+      walk(tree);
+      return { ...x, tree, leaves };
+    });
+    return { ...b, ins, out: {}, last: 0 };
+  });
+  const into = B.map(() => ({}));
+  feeds.forEach(f => { (into[f.to][f.item] = into[f.to][f.item] || []).push(f); });
+  let t = 0;
+  while (t < max) {
+    const prev = B.map(b => ({ ...b.out }));
+    B.forEach((b, bi) => {
+      const run = new Float64Array(b.n).fill(1);
+      b.ins.forEach(x => {
+        const rate = (into[bi][x.item] || []).reduce((a, f) => a + (f.from < 0 ? f.rate : (prev[f.from][x.item] || 0) * f.share), 0);
+        if (x.fluid) { const r = Math.min(1, rate / (x.per * b.n || 1)); for (let i = 0; i < b.n; i++) run[i] = Math.min(run[i], r); return; }
+        x.leaves.forEach(l => { l._in = 0; });
+        pour(x.tree, rate / 60, x.hold, dt);
+        x.leaves.forEach((l, i) => { run[i] = Math.min(run[i], (l._b + l._in * dt) / (l.m / 60 * dt)); });
+      });
+      let short = false;
+      for (let i = 0; i < b.n; i++) { run[i] = Math.max(0, Math.min(1, run[i])); if (run[i] < 1 - 1e-6) short = true; }
+      b.ins.forEach(x => { if (!x.fluid) x.leaves.forEach((l, i) => { l._b = Math.min(x.hold, l._b + l._in * dt - run[i] * l.m / 60 * dt); }); });
+      const tot = run.reduce((a, r) => a + r, 0);
+      b.out = Object.fromEntries(Object.entries(b.outs).map(([it, per]) => [it, per * tot]));
+      if (short) b.last = t + dt;
+    });
+    t += dt;
+    if (B.every(b => t - b.last >= settle)) return { t: Math.max(...B.map(b => b.last), 0), done: B.map(b => b.last) };
+  }
+  return { t: Infinity, done: B.map(b => (t - b.last >= settle ? b.last : Infinity)) };
 }

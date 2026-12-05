@@ -232,32 +232,36 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   one and the goal follows as you drag (a fast solve with machines in
   fractions); Use it puts the number in the factory and solves
 - Floor planner (📐 on the build sheet, or the search box): the plan's lines
-  in a list, the floors as tabs, each a grid of 8 m foundations at true
-  scale. Drag a line onto a floor: a block of its machines at their real
-  footprint, in rows, each machine marked with its own rate (30/m). Each
+  in a list, and every floor in one drawing, side by side (floor 1 on the
+  left), each a grid of 8 m foundations at true scale; a lift is a link drawn
+  from the floor it leaves to the floor it lands on, so you see the whole
+  factory at once. Drag a line onto any floor: a block of its machines at
+  their real footprint, in rows, each marked with its own rate (30/m). Each
   input has its own lane in front of a row, fed by a feeder up the block's
   left side; each output its own lane behind, into a collector down the
-  right; a stub from every port (as many as the machine has, spaced along its
-  face) to its lane. Drag a block about in 1 m steps (arrows; Shift: a
-  foundation), turn it (R), set how many machines it holds and how many to a
-  row, move it to another floor, or remove it (Delete).
-  Fewer in a block and the rest show as not placed: drop the line again for
-  them. Auto-lay the rest places what isn't placed, in build order, starting a
-  floor on top when one's full
+  right; a stub from every port to its lane. Drag a block about in 1 m steps
+  (arrows; Shift: a foundation) or onto another floor, turn it (R), set how
+  many machines it holds and how many to a row, or remove it (Delete). Click
+  a floor (or its tab) to set its size. Auto-lay the rest places what isn't
+  placed; Tidy lays everything out again — blocks too deep for a floor split
+  across floors, packed in shelves with room for belts, in a few orders and
+  each flipped end for end where it routes better — and keeps the layout
+  with the least belt, crossings, lifts and floors (undo puts it back)
 - Manifolds that fill in your time: every machine takes a full stack of an
   input before it passes any on, so a manifold fills from the front and the
-  last machine waits. Set Fill within (seconds) and every block splits itself
-  to make it: the fewest groups, each its own manifold, fed by an exact early
+  last machine waits. Set Fill within (seconds) and the whole factory is
+  simulated from empty — each block fills only as fast as the blocks feeding
+  it come up — and every block splits itself so that all of it is at 100%
+  within your time: the cheapest split that does (fewest splitters and
+  mergers, and no faster belt for a balancer's loop), fed by an exact early
   split — a balancer of 1→2 and 1→3 splitters, and for 5, 7, 10… groups the
   spare outputs looped back through a merger so each group gets exactly its
-  share. A group per machine always fills at once, so the limit is always
-  met. The splitters are drawn at each group's start; click a block for the
-  split (groups, splitters, the loop and the belt it needs), each input's
-  time against what one manifold would take, and its outputs: the collector's
-  belt and how full it runs, how mergers share it, and a byproduct nothing
-  here takes (sink it, or it backs up). With no limit set a block is one
-  manifold (a belt each when one belt can't carry it). Up top: the slowest
-  time anywhere, and how many blocks split
+  share. A block fed by one that comes up late is split finer to keep pace.
+  The balancer takes real room at the block's input end, drawn with an
+  overhead belt to each group's start. Click a block for its split, when it
+  reaches 100%, its power and poles, and its outputs (the collector's belt,
+  how mergers share it, a byproduct nothing here takes). Up top: from empty,
+  how long until every machine anywhere runs at 100%
 - Sushi or dedicated: when a block's solid inputs fit one belt together, it
   says so — tick Sushi belt in and they come on one belt, sorted at the block
   by a Programmable Splitter, each lane ending in a Smart Splitter's overflow
@@ -266,11 +270,25 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   make them (shared by how many machines each holds), else from IN at the
   ground floor's edge; leftovers go to OUT. Belts carrying the same item share
   a run where they go the same way, with a merger (pink) where they join and
-  a splitter where they part; a red mark where two items' belts cross (a lift
-  over). To another floor a belt rises in a lift at a spot free on every floor
-  it passes. Hover a belt or a lift: what, how much, from where to where, how
-  many belts at your tier. Up top: floors, foundations, height, metres of
-  belt, lifts, crossings and the fill time. Saved with the factory, undoable; it never makes it solve again
+  a splitter where they part; a red mark where two items' belts cross. To
+  another floor a belt rises in a lift at a spot free on every floor it
+  passes; lifts of one item from one spot are one riser tapped at each floor
+- Pipes and power: a pipe going up gets a pump for each head lift it climbs
+  (Mk.1 20 m, Mk.2 50 m), one riser's worth; a block with a fluid input is
+  told to start from a Fluid Buffer. Each block has its power poles (a pole
+  for every few machines, by your tier) and its megawatts; up top, the whole
+  layout's, pumps included
+- What it takes to build: with nothing picked, the list of everything
+  besides the machines — belt and lift metres by tier, pipe, splitters,
+  mergers, smart and programmable splitters, pumps, poles and power line,
+  foundations — and what all of it costs (Satisfactory 1.0 build costs, kept
+  in data/recipes_complete.yaml under logistics: edit one there if it's
+  off). Saved with the factory: the build sheet and What's left everywhere
+  count it with the machines. Hover a belt or a lift (or its link): what, how
+  much, from where to where, how many belts at your tier, how high, its
+  pumps. Up top: floors, foundations, height, metres of belt, lifts,
+  crossings, pumps, MW. Saved with the factory, undoable; it never makes it
+  solve again
 - Built, from your save: reading a .sav also reads every machine in it (what
   it runs, where it stands) and what your storage containers and dimensional
   depot hold. Each machine counts toward the nearest saved factory (by its
@@ -501,9 +519,11 @@ satisfactory-planner/
 │   │                     saved factories, comparing two plans, the re-solve chain
 │   ├── unlocks.js        Unlocks, the Alternates tab, reading a save
 │   ├── goal-tree.js      the Tree view: what your resources can become, goals on it
-│   ├── floors.js         the floor planner: lines dropped onto floors, belts and lifts routed
+│   ├── floors.js         the floor planner: floors side by side, belts and lifts routed,
+│   │                     splits chosen, Tidy, what it takes to build
 │   ├── graph.js          the production graph
-│   ├── geometry.js       belt splits, and the bands between factories
+│   ├── geometry.js       belt splits, manifolds and balancers, a factory coming up from
+│   │                     empty, and the bands between factories
 │   └── blackboard.js     logistics between factories, and the world map (picking
 │                         nodes, the Blackboard's map) — loaded when first opened
 ├── data/
