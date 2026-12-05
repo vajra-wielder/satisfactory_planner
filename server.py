@@ -191,6 +191,28 @@ def _num(v, default=0.0, lo=None):
     return max(lo, x) if lo is not None else x
 
 
+def _clean_layout(v):
+    """The floor planner's layout, kept to what it is: floors [{w, d}] (1–60
+    foundations each, at most 20 floors) and blocks of a line's machines on
+    them (whole metres, a quarter turn 0–3). None if there's nothing to keep."""
+    if not isinstance(v, dict):
+        return None
+    floors = [{"w": int(min(60, max(1, _num(f.get("w"), 12, 1)))), "d": int(min(60, max(1, _num(f.get("d"), 12, 1))))}
+              for f in (v.get("floors") if isinstance(v.get("floors"), list) else []) if isinstance(f, dict)][:20]
+    if not floors:
+        return None
+    blocks = []
+    for b in v.get("blocks") if isinstance(v.get("blocks"), list) else []:
+        if not isinstance(b, dict) or not isinstance(b.get("line"), str):
+            continue
+        blocks.append({"id": int(_num(b.get("id"), len(blocks) + 1, 0)), "line": b["line"],
+                       "floor": int(min(len(floors) - 1, max(0, _num(b.get("floor"), 0, 0)))),
+                       "x": int(round(_num(b.get("x"), 0))), "y": int(round(_num(b.get("y"), 0))),
+                       "count": int(max(1, _num(b.get("count"), 1, 1))),
+                       **({"cols": int(max(1, _num(b.get("cols"), 1, 1)))} if b.get("cols") is not None else {}),
+                       "rot": int(_num(b.get("rot"), 0, 0)) % 4})
+    return {"floors": floors, "blocks": blocks[:500]}
+
 def _clean_scenario(d) -> dict:
     """A scenario from the browser, made safe to save and solve: numbers are
     numbers, rows without an item are dropped, rates and counts never negative,
@@ -216,6 +238,8 @@ def _clean_scenario(d) -> dict:
         out["recipe_picks"] = {str(i): k for i, k in v.items() if isinstance(k, str) and k in ALL_RECIPES} if isinstance(v, dict) else {}
     if "miner" in d and d.get("miner") not in supply.MINER_TIERS:
         out.pop("miner")                 # the tier its miners are built at, or none (the one unlocked)
+    if "floor_layout" in d:              # the floor planner's: floors in foundations, blocks of lines on them
+        out["floor_layout"] = _clean_layout(d.get("floor_layout"))
     if d.get("max_power_mw") not in (None, ""):
         mw = _num(d.get("max_power_mw"), None)
         out["max_power_mw"] = None if mw is None else max(0.0, mw)

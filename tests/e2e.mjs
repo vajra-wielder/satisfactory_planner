@@ -1459,16 +1459,42 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       assert.ok(plan.name);
     });
 
-    await step('the floor plan stacks floors past a footprint, with lifts between', async () => {
-      await page.click('#bs-plan'); await page.waitForSelector('#fp-d');
-      await page.fill('#fp-w', '4'); await page.fill('#fp-d', '3');
-      await page.waitForFunction(() => /\d+ floors/.test(document.getElementById('sp-full-b').innerText), null, { timeout: 5000 }).catch(() => {});
-      const t = await page.locator('#sp-full-b').innerText();
-      assert.match(t, /\d+ floors \(\d+ m tall\), \d+ belt lifts?/);
-      assert.ok(await page.locator('#sp-full-b .fp-lift').count() > 0);
-      await page.fill('#fp-w', ''); await page.fill('#fp-d', '');
-      assert.match(await page.locator('#fp-body').innerText(), /one floor/);
-      await page.keyboard.press('Escape');
+    await step('the floor planner: a line dropped is a block of its machines; split it; auto-lay stacks floors, with belts and lifts; saved', async () => {
+      await page.click('#bs-plan'); await page.waitForSelector('#fl-modal.show #fl-lines .fl-line');
+      const lineN = await page.locator('#fl-lines .fl-line').count();
+      assert.ok(lineN >= 2, `${lineN} lines`);
+      const first = page.locator('#fl-lines .fl-line').first();
+      const total = +(await first.locator('b').innerText()).split('/')[1];
+      await first.dragTo(page.locator('#fl-svg'), { targetPosition: { x: 80, y: 80 } }); await sleep(400);
+      assert.equal(await page.locator('#fl-svg .fl-b').count(), 1, 'a block');
+      assert.equal(await page.locator('#fl-svg .fl-b rect[rx]').count(), total, 'a machine each, at its footprint');
+      assert.match(await first.locator('b').innerText(), new RegExp(`^${total}/${total}$`));
+      // fewer in this block: the rest are not placed — dropped again, they are
+      if (total > 1) {
+        await page.fill('#fl-n', '1'); await page.dispatchEvent('#fl-n', 'change'); await sleep(300);
+        assert.match(await page.locator('#fl-sum').innerText(), /not placed/);
+        await first.dragTo(page.locator('#fl-svg'), { targetPosition: { x: 300, y: 300 } }); await sleep(400);
+        assert.equal(await page.locator('#fl-svg .fl-b').count(), 2, 'the rest, a second block');
+        assert.match(await first.locator('b').innerText(), new RegExp(`^${total}/${total}$`));
+      }
+      // a small floor: auto-lay puts the rest on the floors above, lifts between
+      await page.fill('#fl-w', '3'); await page.dispatchEvent('#fl-w', 'change');
+      await page.fill('#fl-d', '3'); await page.dispatchEvent('#fl-d', 'change'); await sleep(200);
+      await page.click('#fl-auto'); await sleep(600);
+      assert.ok(await page.locator('#fl-tabs button').count() >= 2, 'floors stacked');
+      const sum = await page.locator('#fl-sum').innerText();
+      assert.match(sum, /\d+ floors, \d+ foundations, about \d+ m tall · \d+ m of belt, [1-9]\d* lifts?/, sum);
+      assert.doesNotMatch(sum, /not placed/, sum);
+      await page.click('#fl-tabs [data-f="1"]'); await sleep(300);
+      assert.ok(await page.locator('#fl-svg .fl-lift').count() > 0, 'a lift where a belt comes up');
+      assert.ok(await page.locator('#fl-svg .fl-r').count() > 0, 'a belt on the way');
+      // hover a belt: what it carries, from where to where, how many belts
+      await page.locator('#fl-svg .fl-r').first().dispatchEvent('mousemove', { bubbles: true, clientX: 400, clientY: 300 }); await sleep(150);
+      assert.match(await page.locator('#fl-tip').innerText(), /\/min[\s\S]*→[\s\S]*(belt|pipe)/);
+      // saved with the factory, by itself
+      await page.click('#fl-x'); await sleep(2500);
+      const fl = (await api('/api/scenarios/plates')).floor_layout;
+      assert.ok(fl && fl.floors.length >= 2 && fl.blocks.length >= lineN, JSON.stringify(fl));
     });
 
     await step('alternates you haven\'t unlocked, ranked across every saved factory', async () => {

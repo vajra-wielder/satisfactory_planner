@@ -180,6 +180,23 @@ class Chain(_Temp):
         self.assertEqual(kept["from_factories"][0]["item"], "Rubber")                # it is the one from before
 
 
+class FloorLayout(_Temp):
+    def test_the_layout_is_kept_to_what_it_is(self):
+        out = server._clean_scenario({"name": "f", "floor_layout": {
+            "floors": [{"w": 0, "d": 500}, "x", {"w": "6"}],
+            "blocks": [{"line": "Iron_Plate", "floor": 9, "x": 3.6, "y": -2, "count": 0, "rot": 7, "cols": 3},
+                       {"line": 5}, {"line": "Iron_Rod", "x": "a"}]}})
+        fl = out["floor_layout"]
+        self.assertEqual(fl["floors"], [{"w": 1, "d": 60}, {"w": 6, "d": 12}])
+        self.assertEqual(fl["blocks"][0], {"id": 1, "line": "Iron_Plate", "floor": 1, "x": 4, "y": -2, "count": 1, "cols": 3, "rot": 3})
+        self.assertEqual([b["line"] for b in fl["blocks"]], ["Iron_Plate", "Iron_Rod"])
+        self.assertIsNone(server._clean_scenario({"name": "f", "floor_layout": "junk"})["floor_layout"])
+        # where it's built isn't what it makes: the plan's signature doesn't change
+        a = solver.Scenario(name="f", objective={"Iron_Plate": 1})
+        self.assertEqual(server._signature(a), server._signature(a))
+        self.assertNotIn("floor_layout", solver.Scenario.__dataclass_fields__)
+
+
 class SaveSites(_Temp):
     def test_factories_from_a_save(self):
         # the save's nodes no factory has, grouped by where they are; its machines

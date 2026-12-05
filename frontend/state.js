@@ -11,6 +11,7 @@ export const DEF_SC = () => ({
   enabled_machines: [],
   available_resources: {},   // derived from resource_nodes + from_factories
   resource_nodes: [],        // see supply.py: map rows {nodes, node_shards}, typed rows {purity, count, shards}, fixed {rate}
+  floor_layout: null,        // the floor planner's: {floors: [{w, d}], blocks: [{id, line, floor, x, y, count, cols, rot}]} (floors.js)
   from_factories: [],        // [{item, factory, rate}] — taken from other saved factories
   to_storage: [],            // [{item, rate}] — sent to storage, out of what it makes
   must_produce: {},

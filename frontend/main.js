@@ -468,6 +468,8 @@ function openScenario(key) {
     if (scenario.machines_first == null) SC.machines_first = false;
     if (!scenario.miner) SC.miner = null;              // not saved with one yet: the tier unlocked
     SC.recipe_picks = { ...(scenario.recipe_picks || {}) };   // recipes picked on the goal tree
+    SC.floor_layout = scenario.floor_layout || null;          // the floor planner's
+    document.dispatchEvent(new Event('factory-restored'));
     if (!scenario.sloop_search) SC.sloop_search = 'dive';
     // Cached plan from the last solve of exactly these settings
     setResult(last ? last.result : null);
@@ -569,6 +571,7 @@ function solveKey() {
   const s = JSON.parse(snap());
   delete s.name; delete s.description; delete s.notes;
   delete s.miner;            // stamped on at a save: the tier it's built at, which the supply already counts
+  delete s.floor_layout;     // where it's built, not what it makes
   return JSON.stringify(s);
 }
 function autoSolve() {
@@ -611,7 +614,7 @@ const soonSummaries = () => { clearTimeout(_sumT); _sumT = setTimeout(updateSumm
 document.addEventListener('miner-changing', e => { if (LOADED_KEY && !SC.miner) SC.miner = e.detail; });
 
 // the goal tree sets goals, storage and supply: the left panel and summaries follow
-['goals-changed', 'supply-changed'].forEach(ev => document.addEventListener(ev, () => { TOUCHED = true; soonSummaries(); }));
+['goals-changed', 'supply-changed', 'layout-changed'].forEach(ev => document.addEventListener(ev, () => { TOUCHED = true; soonSummaries(); }));
 
 // A factory's storage changed from elsewhere (the Blackboard): already saved there;
 // the open one follows (still unsaved only if it was before), and what's free follows everywhere
@@ -723,6 +726,7 @@ function restore(st) {
     TOUCHED = true;
     updateSummaries();
   } finally { RESTORING = false; }
+  document.dispatchEvent(new Event('factory-restored'));
 }
 function undo(back = true) {
   readUI();
@@ -991,6 +995,7 @@ Promise.all([fetchBoot()])
         { label: 'Unlocks for every factory (machines, miner, hard drives, a save)', keys: 'Ctrl+U', run: openUnlocks },
         { label: 'Re-solve out of date', run: () => startChain() },
         { label: 'Factories from your save', run: () => openSites() },
+        { label: 'Floor planner: lay the lines out on floors', run: () => import('./floors.js').then(m => m.openFloors()) },
         { label: 'Back up now', run: () => { openFactories(); setTimeout(() => document.getElementById('bk-make')?.click(), 400); } },
         { label: 'Plan the network', run: () => { goBlackboard('factories'); setTimeout(() => document.getElementById('bb-plan')?.click(), 600); } },
         { label: 'Hide / show the left panel (what goes in)', keys: '[', run: toggleSidebar },

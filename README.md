@@ -231,12 +231,25 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 - What if (Analysis): a slider for each resource and each fixed goal — drag
   one and the goal follows as you drag (a fast solve with machines in
   fractions); Use it puts the number in the factory and solves
-- Floor plan (📐 on the build sheet): each line's machines at their real
-  footprint, rows folding past 120 m with belt lanes between, the size and
-  the 8 m foundations it takes — a guide to the room, not a layout. Give it a
-  footprint (foundations across × deep) and it folds rows to the width and
-  stacks floors past the depth, each as high as its tallest machine plus a
-  belt layer, with a lift wherever a line takes from a line on another floor
+- Floor planner (📐 on the build sheet, or the search box): the plan's lines
+  in a list, the floors as tabs, each a grid of 8 m foundations at true
+  scale. Drag a line onto a floor: a block of its machines at their real
+  footprint, in rows — a belt lane in front (what comes in) and behind (what
+  goes out) — that you drag about in 1 m steps (arrows; Shift: a foundation),
+  turn (R), set how many machines it holds and how many to a row, move to
+  another floor, or remove (Delete). Fewer in a block and the rest show as not
+  placed: drop the line again — here or on another floor — for them.
+  Auto-lay the rest places what isn't placed, line by line in build order,
+  starting a floor on top when one's full. The routing is drawn for you: each
+  block's inputs come from the blocks that make them (shared by how many
+  machines each holds), else from IN at the ground floor's edge; leftovers go
+  to OUT. On a floor a belt finds its way round the machines; to another floor
+  it rises in a lift where it leaves and runs on from there. Hover a belt or a
+  lift: what, how much, from where to where, how many belts or pipes at your
+  tier (dashed: more than one). Up top: floors, foundations, height (each
+  floor its tallest machine plus a belt layer), metres of belt, lifts, what
+  isn't placed, and blocks off the floor or overlapping (red). Saved with the
+  factory, undoable; it never makes it solve again
 - Built, from your save: reading a .sav also reads every machine in it (what
   it runs, where it stands) and what your storage containers and dimensional
   depot hold. Each machine counts toward the nearest saved factory (by its
@@ -463,10 +476,11 @@ satisfactory-planner/
 │   │                     the right panel; loads the Blackboard when it first opens
 │   ├── sidebar.js        the left panel: goals, constraints, the supply
 │   ├── ui.js             results bar, build cost and the build sheet (lines, clocks,
-│   │                     belts, splits, floors), Analysis (limits, what-if sliders),
+│   │                     belts, splits, floor planner), Analysis (limits, what-if sliders),
 │   │                     saved factories, comparing two plans, the re-solve chain
 │   ├── unlocks.js        Unlocks, the Alternates tab, reading a save
 │   ├── goal-tree.js      the Tree view: what your resources can become, goals on it
+│   ├── floors.js         the floor planner: lines dropped onto floors, belts and lifts routed
 │   ├── graph.js          the production graph
 │   ├── geometry.js       belt splits, and the bands between factories
 │   └── blackboard.js     logistics between factories, and the world map (picking
