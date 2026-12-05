@@ -239,8 +239,8 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   left side; each output its own lane behind, into a collector down the
   right; a stub from every port (as many as the machine has, spaced along its
   face) to its lane. Drag a block about in 1 m steps (arrows; Shift: a
-  foundation), turn it (R), set how many machines it holds, how many to a row
-  and in how many groups, move it to another floor, or remove it (Delete).
+  foundation), turn it (R), set how many machines it holds and how many to a
+  row, move it to another floor, or remove it (Delete).
   Fewer in a block and the rest show as not placed: drop the line again for
   them. Auto-lay the rest places what isn't placed, in build order, starting a
   floor on top when one's full
