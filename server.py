@@ -120,6 +120,7 @@ def _build_boot_bytes():
         "transport":    network.TRANSPORT,
         "fluids":       sorted(network.FLUIDS),
         "machine_size": {m: v.get("size_m") for m, v in MACHINE_META.items() if v.get("size_m")},
+        "stacks":       network.STACK,          # items per stack (100 when not listed): what an input slot holds
     }, default=str).encode()
 
 # Cache the last solved scenario so /api/duals can re-use it without re-solving.
@@ -210,8 +211,13 @@ def _clean_layout(v):
                        "x": int(round(_num(b.get("x"), 0))), "y": int(round(_num(b.get("y"), 0))),
                        "count": int(max(1, _num(b.get("count"), 1, 1))),
                        **({"cols": int(max(1, _num(b.get("cols"), 1, 1)))} if b.get("cols") is not None else {}),
+                       **({"groups": int(min(64, max(1, _num(b.get("groups"), 1, 1))))} if b.get("groups") is not None else {}),
+                       **({"sushi": True} if b.get("sushi") is True else {}),
                        "rot": int(_num(b.get("rot"), 0, 0)) % 4})
-    return {"floors": floors, "blocks": blocks[:500]}
+    out = {"floors": floors, "blocks": blocks[:500]}
+    if _num(v.get("fill_limit"), 0, 0) > 0:      # seconds a manifold may take to reach 100%
+        out["fill_limit"] = round(_num(v.get("fill_limit"), 0, 0), 1)
+    return out
 
 def _clean_scenario(d) -> dict:
     """A scenario from the browser, made safe to save and solve: numbers are

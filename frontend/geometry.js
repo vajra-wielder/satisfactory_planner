@@ -375,3 +375,102 @@ export function bandStripes(p, q, items, scale, minPx = 2) {
 /** px per item/min so the fullest band is at most maxPx wide. */
 export const bandScale = (bundles, maxPx = 30) =>
   Math.min(1, maxPx / Math.max(1e-9, ...bundles.map(g => g.total)));
+
+// ── Manifolds, simulated ──────────────────────────────────────────────────────
+// A manifold is a row of splitters, a machine off each, the belt running on to
+// the next; the last machine takes the belt's end. A splitter shares what
+// arrives evenly among the outputs that can still take items — so at first the
+// machines near the start get most (½, ¼, …) and fill their input slots, and
+// only then does enough run on to the last. Given time it levels out: every
+// machine at 100% if the belt brings what they all take.
+//
+// tree: {m: need/min} a machine, or {s: [nodes]} a splitter (2 or 3 outputs).
+export const manifoldTree = needs => (needs.length === 1 ? { m: needs[0] } : { s: [{ m: needs[0] }, manifoldTree(needs.slice(1))] });
+
+/** Splitters of 2 and 3 that cut a belt into k equal parts (k = 2^a·3^b): the
+ *  ways, in turn ([2, 3] for 6), or null when it can't be done evenly. */
+export function evenSplit(k) {
+  const f = [];
+  let n = k;
+  while (n % 3 === 0 && n > 1) { f.push(3); n /= 3; }
+  while (n % 2 === 0) { f.push(2); n /= 2; }
+  return n === 1 ? f.sort((a, b) => a - b) : null;
+}
+
+/** The machines (their needs, in order down the belt) in groups of `sizes`, an
+ *  early split feeding each group its own manifold: the tree, and the splitters
+ *  of the early split. Uneven factors (5, 7…) split as 1→2/1→3 trees anyway —
+ *  the shares then aren't equal at first, but still level out. */
+export function groupTree(needs, sizes) {
+  const groups = [];
+  let at = 0;
+  sizes.forEach(n => { groups.push(manifoldTree(needs.slice(at, at + n))); at += n; });
+  const build = list => {
+    if (list.length === 1) return { node: list[0], splitters: 0 };
+    const ways = list.length % 3 === 0 && list.length !== 2 && list.length !== 4 ? 3 : 2;
+    const per = Math.ceil(list.length / ways), parts = [];
+    for (let i = 0; i < list.length; i += per) parts.push(list.slice(i, i + per));
+    const kids = parts.map(build);
+    return { node: { s: kids.map(k => k.node) }, splitters: 1 + kids.reduce((a, k) => a + k.splitters, 0) };
+  };
+  return build(groups);
+}
+
+/** Simulate a tree fed `rate`/min from empty: each machine takes one full stack
+ *  (`hold` items) into its input slot before items pass it by; it takes up to its need plus
+ *  what fills its slot. Returns {t: seconds until every machine runs at 100%
+ *  for good (Infinity: never — the belt brings less than they take), first:
+ *  seconds until the first does, short: /min the belt is short}. */
+export function simulateFill(tree, rate, { hold = 100, dt = 0.25, max = 3600, settle = 15 } = {}) {
+  const leaves = [];
+  const walk = n => { if (n.m != null) { n._b = 0; n._in = 0; leaves.push(n); } else n.s.forEach(walk); };
+  walk(tree);
+  const needAll = leaves.reduce((a, l) => a + l.m, 0);
+  const cap = n => (n.m != null ? n.m / 60 + (hold - n._b) / dt : n.s.reduce((a, k) => a + cap(k), 0));
+  const give = (n, f) => {
+    if (n.m != null) { const t = Math.min(f, cap(n)); n._in = t; return t; }
+    let left = f, open = [...n.s], taken = 0;
+    const caps = new Map(open.map(k => [k, cap(k)]));
+    for (;;) {                       // even shares; one that can't take its share takes what it can, the rest share the remainder
+      const share = left / open.length, small = open.filter(k => caps.get(k) < share - 1e-12);
+      if (!small.length) break;
+      small.forEach(k => { const t = give(k, caps.get(k)); taken += t; left -= t; });
+      open = open.filter(k => !small.includes(k));
+      if (!open.length) return taken;
+    }
+    open.forEach(k => { taken += give(k, left / open.length); });
+    return taken;
+  };
+  let t = 0, lastShort = 0, first = null;
+  while (t < max) {
+    leaves.forEach(l => { l._in = 0; });
+    give(tree, rate / 60);
+    let all = true;
+    leaves.forEach(l => {
+      const avail = l._b + l._in * dt, need = l.m / 60 * dt, used = Math.min(need, avail);
+      l._b = Math.min(hold, avail - used);
+      if (used < need * (1 - 1e-6)) all = false;
+    });
+    t += dt;
+    if (first == null && leaves.some(l => l._b > 0 || l._in * 60 >= l.m - 1e-9)) first = t;
+    if (!all) lastShort = t;
+    else if (t - lastShort >= settle) return { t: Math.round(lastShort * 10) / 10, first, short: 0 };
+  }
+  return { t: Infinity, first, short: Math.max(0, needAll - rate) };
+}
+
+/** How to split a manifold so it fills within `limit` seconds: the fewest
+ *  groups (as equal as can be, an early split feeding each) that do, and the
+ *  time it takes now. → {now, best: {k, sizes, t, splitters, even} | null} */
+export function groupsFor(needs, rate, limit, opts = {}) {
+  const now = simulateFill(manifoldTree(needs), rate, opts).t;
+  if (!(limit > 0) || now <= limit) return { now, best: null };
+  const n = needs.length;
+  const ks = [2, 3, 4, 6, 8, 9, 12, 16, 18, 24].filter(k => k < n).concat(n > 1 ? [n] : []);   // last: a splitter output per machine
+  for (const k of ks) {
+    const sizes = Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
+    const g = groupTree(needs, sizes), t = simulateFill(g.node, rate, opts).t;
+    if (t <= limit) return { now, best: { k, sizes, t, splitters: g.splitters, even: !!evenSplit(k) && n % k === 0 } };
+  }
+  return { now, best: null };
+}

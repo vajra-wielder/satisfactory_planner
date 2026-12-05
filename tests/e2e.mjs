@@ -1490,11 +1490,28 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       assert.ok(await page.locator('#fl-svg .fl-r').count() > 0, 'a belt on the way');
       // hover a belt: what it carries, from where to where, how many belts
       await page.locator('#fl-svg .fl-r').first().dispatchEvent('mousemove', { bubbles: true, clientX: 400, clientY: 300 }); await sleep(150);
-      assert.match(await page.locator('#fl-tip').innerText(), /\/min[\s\S]*→[\s\S]*(belt|pipe)/);
+      assert.match(await page.locator('#fl-tip').innerText(), /\/min[\s\S]*(belt|pipe)[\s\S]*→/);
+      // a block's machines each show their rate; its manifolds, how long they take to fill
+      assert.match(await page.locator('#fl-svg .fl-mr').first().textContent(), /\/m$/);
+      await page.fill('#fl-lim', '1'); await page.dispatchEvent('#fl-lim', 'change'); await sleep(300);
+      pick: for (let f = 0; f < await page.locator('#fl-tabs button').count(); f++) {   // a block of more than one
+        await page.click(`#fl-tabs [data-f="${f}"]`); await sleep(200);
+        for (let i = 0; i < await page.locator('#fl-svg .fl-b .fl-bb').count(); i++) {
+          await page.locator('#fl-svg .fl-b .fl-bb').nth(i).click({ position: { x: 3, y: 3 }, force: true }); await sleep(200);
+          if (+(await page.inputValue('#fl-n').catch(() => 0)) > 1) break pick;
+        }
+      }
+      const insp = await page.locator('#fl-insp').innerText();
+      assert.match(insp, /every machine at 100% after/, insp);
+      // split it early into groups: a splitter at each group's start
+      await page.fill('#fl-g', '2'); await page.dispatchEvent('#fl-g', 'change'); await sleep(300);
+      assert.match(await page.locator('#fl-insp').innerText(), /In 2 groups/);
+      assert.ok(await page.locator('#fl-svg .fl-split').count() > 0, 'early splitters drawn');
       // saved with the factory, by itself
       await page.click('#fl-x'); await sleep(2500);
       const fl = (await api('/api/scenarios/plates')).floor_layout;
       assert.ok(fl && fl.floors.length >= 2 && fl.blocks.length >= lineN, JSON.stringify(fl));
+      assert.equal(fl.fill_limit, 1); assert.ok(fl.blocks.some(b => b.groups === 2), 'groups saved');
     });
 
     await step('alternates you haven\'t unlocked, ranked across every saved factory', async () => {

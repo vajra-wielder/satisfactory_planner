@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { design, parseSplit, splitBelt, splitSVG, streamCount, feedPattern,
-         bandStripes, bandScale } from '../frontend/geometry.js';
+         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, groupsFor } from '../frontend/geometry.js';
 
 // ── Belt splits ──
 const ev = t => { const v = Number(t); return Number.isFinite(v) ? v : null; };
@@ -133,3 +133,39 @@ test('the fullest band is at most maxPx wide', () => {
   assert.equal(bandScale([{ total: 5 }], 30), 1);   // never wider than 1 px per item/min
 });
 
+
+// ── Manifolds ──
+test('a manifold fills from the front, then levels out at 100%', () => {
+  const needs = Array(6).fill(30);                       // 6 machines, 30/min each, the belt brings 180
+  const r = simulateFill(manifoldTree(needs), 180, { hold: 50 });
+  assert.ok(Number.isFinite(r.t) && r.t > 30, `fills in ${r.t} s`);
+  assert.ok(r.first < r.t, 'the first runs long before the last');
+  // a bigger slot to fill takes longer
+  assert.ok(simulateFill(manifoldTree(needs), 180, { hold: 100 }).t > r.t);
+  // short of what they take: never all at 100%, by how much
+  const s = simulateFill(manifoldTree(needs), 150, { hold: 50, max: 900 });
+  assert.equal(s.t, Infinity); assert.equal(s.short, 30);
+});
+
+test('an early split into equal groups fills sooner; uneven groups still level out', () => {
+  const needs = Array(6).fill(30);
+  const one = simulateFill(manifoldTree(needs), 180, { hold: 50 }).t;
+  const g = groupTree(needs, [3, 3]);
+  assert.equal(g.splitters, 1);
+  const two = simulateFill(g.node, 180, { hold: 50 }).t;
+  assert.ok(two < one, `${two} < ${one}`);
+  const uneven = simulateFill(groupTree(Array(5).fill(30), [3, 2]).node, 150, { hold: 50 }).t;
+  assert.ok(Number.isFinite(uneven), 'the smaller group backs up, the splitter sends the rest on: all at 100%');
+  assert.deepEqual(evenSplit(6), [2, 3]); assert.deepEqual(evenSplit(4), [2, 2]); assert.equal(evenSplit(5), null);
+  assert.equal(groupTree(Array(12).fill(10), [3, 3, 3, 3]).splitters, 3);   // 1→2, then each 1→2
+});
+
+test('the fewest groups that fill within a limit', () => {
+  const needs = Array(6).fill(30);
+  const r = groupsFor(needs, 180, 1e9, { hold: 50 });
+  assert.equal(r.best, null, 'within the limit already: nothing to change');
+  const now = r.now, want = groupsFor(needs, 180, now * 0.7, { hold: 50 });
+  assert.ok(want.best && want.best.t <= now * 0.7, JSON.stringify(want));
+  assert.deepEqual(want.best.sizes, [3, 3]);
+  assert.equal(want.best.even, true);
+});

@@ -234,22 +234,42 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 - Floor planner (📐 on the build sheet, or the search box): the plan's lines
   in a list, the floors as tabs, each a grid of 8 m foundations at true
   scale. Drag a line onto a floor: a block of its machines at their real
-  footprint, in rows — a belt lane in front (what comes in) and behind (what
-  goes out) — that you drag about in 1 m steps (arrows; Shift: a foundation),
-  turn (R), set how many machines it holds and how many to a row, move to
-  another floor, or remove (Delete). Fewer in a block and the rest show as not
-  placed: drop the line again — here or on another floor — for them.
-  Auto-lay the rest places what isn't placed, line by line in build order,
-  starting a floor on top when one's full. The routing is drawn for you: each
-  block's inputs come from the blocks that make them (shared by how many
-  machines each holds), else from IN at the ground floor's edge; leftovers go
-  to OUT. On a floor a belt finds its way round the machines; to another floor
-  it rises in a lift where it leaves and runs on from there. Hover a belt or a
-  lift: what, how much, from where to where, how many belts or pipes at your
-  tier (dashed: more than one). Up top: floors, foundations, height (each
-  floor its tallest machine plus a belt layer), metres of belt, lifts, what
-  isn't placed, and blocks off the floor or overlapping (red). Saved with the
-  factory, undoable; it never makes it solve again
+  footprint, in rows, each machine marked with its own rate (30/m). Each
+  input has its own lane in front of a row, fed by a feeder up the block's
+  left side; each output its own lane behind, into a collector down the
+  right; a stub from every port (as many as the machine has, spaced along its
+  face) to its lane. Drag a block about in 1 m steps (arrows; Shift: a
+  foundation), turn it (R), set how many machines it holds, how many to a row
+  and in how many groups, move it to another floor, or remove it (Delete).
+  Fewer in a block and the rest show as not placed: drop the line again for
+  them. Auto-lay the rest places what isn't placed, in build order, starting a
+  floor on top when one's full
+- Manifolds that fill in time: every machine takes a full stack of an input
+  before it passes any on, so a manifold fills from the front and the last
+  machine waits. Click a block: for each input, the belt it needs and how long
+  until every machine runs at 100% (simulated — a splitter gives each output an
+  equal share, a machine that's full takes only what it uses, and the rest
+  moves on). Set Fill within (seconds) and anything slower is flagged; the
+  inspector suggests the fewest groups, fed by an early split (1→2 and 1→3
+  splitters), that fill within it — Use N groups applies it, with a splitter
+  drawn at each group's start. When no grouping gets there it names the
+  machine count that splits exactly (2s and 3s: 12 at 83.33%) so all run at
+  once. Outputs: the collector's belt and how full it runs, how mergers share
+  it, and a byproduct that nothing here takes (sink it, or it backs up)
+- Sushi or dedicated: when a block's solid inputs fit one belt together, it
+  says so — tick Sushi belt in and they come on one belt, sorted at the block
+  by a Programmable Splitter, each lane ending in a Smart Splitter's overflow
+  to a sink so a stray item never jams it
+- The routing is drawn for you: each block's inputs come from the blocks that
+  make them (shared by how many machines each holds), else from IN at the
+  ground floor's edge; leftovers go to OUT. Belts carrying the same item share
+  a run where they go the same way, with a merger (pink) where they join and
+  a splitter where they part; a red mark where two items' belts cross (a lift
+  over). To another floor a belt rises in a lift at a spot free on every floor
+  it passes. Hover a belt or a lift: what, how much, from where to where, how
+  many belts at your tier. Up top: floors, foundations, height, metres of
+  belt, lifts, crossings, the slowest manifold and how many are over your
+  limit. Saved with the factory, undoable; it never makes it solve again
 - Built, from your save: reading a .sav also reads every machine in it (what
   it runs, where it stands) and what your storage containers and dimensional
   depot hold. Each machine counts toward the nearest saved factory (by its
