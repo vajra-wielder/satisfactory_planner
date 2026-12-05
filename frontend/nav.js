@@ -91,6 +91,7 @@ function stepFactory(d) {
 // ── Go to anything ──────────────────────────────────────────────────────────
 
 let PAL = { items: [], sel: 0, factories: [] };
+const PART = 'On this factory\'s tree';   // parts (the find box's), after the factories and actions
 
 function entries(q) {
   const out = [];
@@ -102,9 +103,14 @@ function entries(q) {
     ALL_ITEMS.forEach(it => out.push({ group: 'Across factories', label: itemName(it), keys: '', run: () => { goBlackboard('items', it); showRing(1 + BB_TABS.findIndex(([t]) => t === 'items')); } }));
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return out.filter(e => e.group !== 'Across factories');
+  // a sum or belts: worked out, first; parts on the tree after the factories and actions
+  const found = API.find?.(q) || [], first = found.filter(e => e.group !== PART), parts = found.filter(e => e.group === PART);
+  if (first.length) return [...first, ...out.filter(e => e.group !== 'Across factories' && words.every(w => `${e.label} ${e.group}`.toLowerCase().includes(w)))].slice(0, 60);
+  const at = out.findIndex(e => e.group === 'Across factories');
+  out.splice(at < 0 ? out.length : at, 0, ...parts);
   const hay = e => `${e.label} ${e.group}`.toLowerCase();
-  return out.filter(e => words.every(w => hay(e).includes(w)))
-    .map(e => ({ e, s: (e.label.toLowerCase().startsWith(words[0]) ? 0 : 1) + (e.group === 'Across factories' ? 2 : 0) }))
+  return out.filter(e => e.group === PART || words.every(w => hay(e).includes(w)))
+    .map(e => ({ e, s: (e.label.toLowerCase().startsWith(words[0]) ? 0 : 1) + (e.group === 'Across factories' ? 2 : 0) + (e.group === PART ? 0.5 : 0) }))
     .sort((a, b) => a.s - b.s).map(x => x.e).slice(0, 60);
 }
 
@@ -126,7 +132,7 @@ export function openPalette() {
     m = document.createElement('div');
     m.id = 'nav-pal';
     m.innerHTML = `<div class="np-box"><input id="nav-pal-q" type="text" autocomplete="off"
-        placeholder="Go to a system, a factory, an action — or an item across factories"/><div id="nav-pal-list"></div>
+        placeholder="A part, a sum, belts (4 x 120 into 480), a factory, an action…"/><div id="nav-pal-list"></div>
       <div class="np-foot"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> go · <kbd>Esc</kbd> close · <kbd>?</kbd> every shortcut</div></div>`;
     document.body.appendChild(m);
     m.addEventListener('mousedown', e => { if (e.target === m) closePalette(); });
@@ -166,24 +172,14 @@ function runSel() {
 
 // Each row: its keys (a combo per entry; ~text is said, not a key) and what it does
 const HELP = [
-  ['Anywhere', [[['Ctrl+K', '~or', '/'], 'Go to anything'],
-    [['Alt+←', 'Alt+→'], 'Previous / next system — or the wheel over the top bar or the Blackboard\'s tabs'],
-    [['Alt+1', '~…', 'Alt+8'], 'A system: 1 Planner, 2–8 the Blackboard\'s tabs'], [['Alt+↑', 'Alt+↓'], 'Previous / next saved factory'],
-    [['Ctrl+O'], 'Your factories (open, history, new, backups)'], [['Ctrl+U'], 'Unlocks for every factory'],
-    [['Ctrl+P', '~or', 'Ctrl+B'], 'Blackboard'], [['Ctrl+Q'], 'Find a part on the tree: its recipes, uses and goals; sums work'], [['?'], 'This sheet'],
-    [['Esc'], 'Close what\'s on top']]],
-  ['This factory', [[['Ctrl+R'], 'Solve'], [['Ctrl+S'], 'Save'], [['Ctrl+Z', 'Ctrl+Shift+Z'], 'Undo, redo'], [['Ctrl+M'], 'Pick nodes on the map'],
-    [['1', '~or', 'Ctrl+I'], 'Analysis'], [['2'], 'Alternates: new ones to unlock, the solver\'s pruning'],
-    [['3'], 'Build cost'], [['4'], 'Issues'],
-    [['T'], 'Plan ⇄ Tree: what your resources can become — click a part to set its goal'], [['['], 'Hide / show the left panel (what goes in)'], [[']'], 'Hide / show the right panel (review and improve)'],
-    [['~the wheel over the right panel\'s icons'], 'The next tab'], [['Ctrl+F'], 'Search the graph']]],
-  ['Typing in the lists', [[['Enter'], 'Item → its amount → the next row (a new one after the last)'],
-    [['Backspace'], 'In an empty row: take it away'], [['↑', '↓'], 'Through the item suggestions'],
-    [['~2*240+120'], 'Sums work in any amount']]],
-  ['Maps', [[['+', '−'], 'Zoom'], [['0'], 'The whole map'], [['←', '↑', '→', '↓'], 'Pan'], [['~double-click'], 'Zoom in there (with Shift: out)'],
-    [['G'], 'Geothermal (the Blackboard\'s map)'], [['Shift', '~+ drag'], 'Pick a box of nodes (picking nodes)'],
-    [['Enter'], 'Use these nodes (picking nodes)'], [['~Leftover'], 'Every node a factory leaves some of unused'],
-    [['~In your save'], 'Nodes your save mines that no factory has — add the ones on screen']]],
+  ['Anywhere', [[['Ctrl+K', '~or', '/'], 'Search: a part, a sum, belts (4 x 120 into 480), a factory, an action'],
+    [['Alt+←', 'Alt+→'], 'The planner and the Blackboard\'s tabs, in turn'], [['Alt+↑', 'Alt+↓'], 'Previous / next saved factory'],
+    [['Ctrl+O'], 'Your factories'], [['Ctrl+P'], 'Blackboard'], [['Esc'], 'Close what\'s on top']]],
+  ['This factory', [[['Ctrl+Z', 'Ctrl+Shift+Z'], 'Undo, redo (it saves by itself)'], [['Ctrl+M'], 'Pick nodes on the map'],
+    [['T'], 'Plan ⇄ Tree: what your resources can become'], [['1', '2', '3', '4'], 'Analysis, Alternates, Build, Issues'],
+    [['[', ']'], 'Hide / show the left or right panel']]],
+  ['Lists and maps', [[['Enter'], 'Next box (a new row after the last)'], [['~2*240+120'], 'Sums work in any amount'],
+    [['+', '−', '0'], 'Zoom in, out, the whole map'], [['Shift', '~+ drag'], 'Pick a box of nodes']]],
 ];
 const keysHTML = ks => ks.map(k => (k.startsWith('~') ? `<span class="nh-say">${k.slice(1)}</span>` : `<kbd>${k}</kbd>`)).join(' ');
 

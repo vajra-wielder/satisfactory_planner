@@ -318,6 +318,30 @@ export function loadAllKv() {
 }
 
 // ── Render ────────────────────────────────────────────────
+// One goal list: each row says what kind of goal it is — the most of it
+// (weighted), exactly, at least, at most, or into storage. Switching a row's
+// kind moves it, item and amount kept.
+export const KINDS = [['obj', 'max', 'The most of it — the weight sets its priority against the others'],
+  ['must', '=', 'Exactly this much a minute'], ['min', '≥', 'At least this much a minute'],
+  ['max', '≤', 'At most this much a minute'], ['sto', 'store', 'Into storage (a Dimensional Depot or a stockpile), out of what it makes — it makes at least this']];
+export function kindSelect(kind, onChange) {
+  const sel = document.createElement('select');
+  sel.className = 'kv-kind';
+  sel.title = 'What kind of goal';
+  sel.innerHTML = KINDS.map(([k, t, tip]) => `<option value="${k}" title="${tip}" ${k === kind ? 'selected' : ''}>${t}</option>`).join('');
+  sel.addEventListener('change', () => onChange(sel.value));
+  return sel;
+}
+/** A goal row (or a storage row) becomes another kind. */
+export function moveGoal(from, row, to) {
+  const key = from === 'sto' ? row.item : row.key, val = from === 'sto' ? row.rate : row.val;
+  if (from === 'sto') { STO.splice(STO.indexOf(row), 1); syncSupply(); renderStorage(); }
+  else { KVS[from].rows.splice(KVS[from].rows.indexOf(row), 1); syncKv(from); renderKv(from); }
+  if (to === 'sto') { STO.push({ item: key || '', rate: val ?? '' }); syncSupply(); renderStorage(); focusIn('kv-sto', STO.length - 1, key ? '.f-rate' : '.f-item'); }
+  else { KVS[to].rows.push({ key: key || '', val: val == null ? '' : String(val) }); syncKv(to); renderKv(to, KVS[to].rows.length - 1, key ? 'val' : 'key'); }
+  document.dispatchEvent(new Event('goals-changed'));
+}
+
 export function renderKv(name, focusRowIndex = -1, focusTarget = 'key') {
   const st = KVS[name];
   const c  = document.getElementById('kv-' + name);
@@ -394,6 +418,8 @@ export function renderKv(name, focusRowIndex = -1, focusTarget = 'key') {
       syncKv(name);
     });
 
+    vi.placeholder = name === 'obj' ? 'weight' : '/min';
+    div.appendChild(kindSelect(name, to => moveGoal(name, row, to)));
     div.appendChild(wrap);
     div.appendChild(vi);
 
@@ -1161,13 +1187,14 @@ function renderStorage(focus = -1) {
     const row = document.createElement('div');
     row.className = 'nrow';
     row.innerHTML = `
-      <div class="nrow-1 nrow-from">
+      <div class="nrow-1 nrow-from nrow-sto">
         <div class="acw"><input type="text" class="f-item" placeholder="Item it makes…" value="${t.item ? itemName(t.item) : TYPED.get(t) || ''}"/></div>
         <input type="text" inputmode="decimal" class="f-rate" placeholder="/min" value="${t.rate ?? ''}"/>
         <button class="bi n-x" title="Remove">✕</button>
       </div>
       <div class="nrow-2"><span class="n-rate f-note"></span></div>`;
     const note = row.querySelector('.f-note'), rin = row.querySelector('.f-rate');
+    row.querySelector('.nrow-1').prepend(kindSelect('sto', to => { if (to !== 'sto') moveGoal('sto', t, to); }));
     const paint = () => {
       const o = t.item ? storeOffer(t.item, t) : null;
       note.classList.remove('n-warn');

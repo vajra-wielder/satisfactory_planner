@@ -279,7 +279,7 @@ function overview(s) {
       : `<span class="n-hint">${(s.resources || []).slice(0, 3).map(r => r.replace(/_/g, ' ')).join(', ')}</span>`}</div>
     <div class="sv-ov"><span class="sv-st ${state[0]}">${state[1]}</span>${pw ? `<span class="n-hint">${pw}</span>` : ''}</div>`;
 }
-export function renderSaved(saved, onLoad, onDelete, onRestore) {
+export function renderSaved(saved, onLoad, onDelete, onRestore, onCopy) {
   const el = document.getElementById('savedlist');
   if (!saved.length) { el.innerHTML = '<p style="font-size:12px;color:var(--t3)">No saved scenarios.</p>'; el.appendChild(backupBox()); return; }
   el.innerHTML = '';
@@ -307,11 +307,13 @@ export function renderSaved(saved, onLoad, onDelete, onRestore) {
         </div>
         <button class="bsm">Load</button>
         <button class="bsm sv-h" title="Earlier versions">⟲</button>
+        <button class="bsm sv-cp" title="Make a copy of it">⧉</button>
         <button class="bsm dan">✕</button>
       </div>
       <div class="sv-hist" style="display:none"></div>`;
-    const [load, hist, del] = row.querySelectorAll('button');
+    const [load, hist, copy, del] = row.querySelectorAll('button');
     load.addEventListener('click', () => onLoad(s.key));
+    copy.addEventListener('click', () => onCopy(s.key));
     del.addEventListener('click', () => onDelete(s.key));
     hist.addEventListener('click', () => {
       const box = row.querySelector('.sv-hist');

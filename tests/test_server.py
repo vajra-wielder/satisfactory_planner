@@ -164,18 +164,31 @@ class Chain(_Temp):
                                          {"resource": "Coal", "extractor": "fixed", "rate": 50}],
                   from_factories=[{"item": "Rubber", "factory": "src", "rate": 9},
                                   {"item": "Wire", "factory": "elsewhere", "rate": 3}])
+        before = {}
         changed = server._apply_network([{"from": "src", "to": "dst", "item": "Plastic", "rate": 40}],
-                                        {"dst": ["Alt_Recycled_Rubber"]})
+                                        {"dst": ["Alt_Recycled_Rubber"]}, before)
         self.assertEqual(changed, ["dst"])
+        self.assertEqual(list(before), ["dst"])                                       # the version to undo to
         d = yaml.safe_load((self.dir / "dst.yaml").read_text())
         self.assertEqual(d["from_factories"], [{"item": "Wire", "factory": "elsewhere", "rate": 3},
                                                {"item": "Plastic", "factory": "src", "rate": 40}])
         self.assertEqual([n["resource"] for n in d["resource_nodes"]], ["Coal"])     # the typed Plastic went
         self.assertEqual(d["alternate_recipes_enabled"], ["Alt_Recycled_Rubber"])
         self.assertEqual(len(server._history("dst")), 1)                             # the old one is kept
+        kept = yaml.safe_load((server.HISTORY_DIR / "dst" / f"{before['dst']}.yaml").read_text())
+        self.assertEqual(kept["from_factories"][0]["item"], "Rubber")                # it is the one from before
 
 
 class History(_Temp):
+    def test_saved_by_itself_keeps_one_version_per_spell_of_work(self):
+        d = self.save("w", objective={"Plastic": 1})
+        self.assertEqual(server._history_keep("w", {**d, "notes": "a"}, auto=True), "")     # moments after the last save
+        import os, time
+        p = self.dir / "w.yaml"
+        os.utime(p, (time.time() - 2 * server._HISTORY_GAP,) * 2)                         # back after a break
+        self.assertNotEqual(server._history_keep("w", {**d, "notes": "b"}, auto=True), "")
+        self.assertNotEqual(server._history_keep("w", {**d, "notes": "c"}), "")           # Ctrl+S: always
+
     def test_keeps_confirmed_and_latest_changes(self):
         d = self.save("h", objective={"Plastic": 1}, from_factories=[{"item": "Fuel", "factory": "oil", "rate": 10}])
         self.assertEqual(server._history_keep("h", dict(d)), "")            # unchanged: nothing kept

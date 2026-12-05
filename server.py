@@ -197,7 +197,7 @@ def _clean_scenario(d) -> dict:
     lists are lists of strings. Everything else is kept as it came."""
     if not isinstance(d, dict):
         raise _BadRequest("A scenario is a JSON object")
-    out = dict(d)
+    out = {k: v for k, v in d.items() if k not in ("_auto", "_renamed_from")}   # how it was sent, not what it is
     out["name"] = str(d.get("name") or "Factory").strip()[:120] or "Factory"
     for k in ("description", "notes"):
         if k in d:
@@ -1054,11 +1054,12 @@ def _chain_start(keys=None) -> dict:
 
 
 # ── Apply a network plan ──────────────────────────────────────────────────────
-def _apply_network(flows, alts) -> list:
+def _apply_network(flows, alts, before: dict = None) -> list:
     """Write a network plan into the factories: each factory's imports from the
     others in the plan become what the plan sends it (a typed fixed rate for
     an item it now imports goes), and the alternates the plan has it run are
-    switched on. Returns the keys changed — re-solve them next."""
+    switched on. Returns the keys changed — re-solve them next. before (given):
+    filled with each changed factory's version kept from just before, to undo it."""
     sites = {f["from"] for f in flows} | {f["to"] for f in flows} | set(alts)
     into: dict = {}
     for f in flows:
@@ -1069,7 +1070,7 @@ def _apply_network(flows, alts) -> list:
         for key, data in _scenario_files():
             if key not in sites:
                 continue
-            before = json.dumps(data, sort_keys=True, default=str)
+            was = json.dumps(data, sort_keys=True, default=str)
             touched = False
             if key in into or any(r.get("factory") in sites for r in data.get("from_factories") or []):
                 touched = True
@@ -1089,8 +1090,10 @@ def _apply_network(flows, alts) -> list:
                 data["alternate_recipes_enabled"] = sorted(set(data.get("alternate_recipes_enabled") or []) | set(alts[key]))
             if touched:
                 data["available_resources"] = supply.available(data)
-            if json.dumps(data, sort_keys=True, default=str) != before:
-                _history_keep(key, data)
+            if json.dumps(data, sort_keys=True, default=str) != was:
+                vid = _history_keep(key, data)
+                if before is not None and vid:
+                    before[key] = vid
                 _write_yaml(SCENARIOS_DIR / f"{key}.yaml", data)
                 changed.append(key)
     return changed
@@ -1121,9 +1124,13 @@ def _history_prune(key: str) -> None:
     for old in [f for f in sorted(d.glob("*.yaml")) if f.stem not in keep][:-_HISTORY_KEEP]:
         old.unlink()
 
-def _history_keep(key: str, new: dict = None) -> str:
+_HISTORY_GAP = 600    # s: a save by itself this soon after the last save keeps no version (one per spell of work)
+
+def _history_keep(key: str, new: dict = None, auto: bool = False) -> str:
     """Keep the saved version of key before it's replaced — unless new is the
-    same, or it's already the newest kept. Returns its id (or "")."""
+    same, or it's already the newest kept, or (auto: saved by itself as you
+    work) it was itself saved in the last few minutes: one version per spell
+    of work, not one per change. Returns its id (or "").""" 
     p = SCENARIOS_DIR / f"{key}.yaml"
     if not p.exists():
         return ""
@@ -1140,6 +1147,8 @@ def _history_keep(key: str, new: dict = None) -> str:
     kept = sorted(d.glob("*.yaml"))
     if kept and kept[-1].read_bytes() == raw:
         return kept[-1].stem
+    if auto and _t.time() - p.stat().st_mtime < _HISTORY_GAP:
+        return ""          # saved by itself moments ago: the same spell of work
     stamp = _t.strftime("%Y%m%d-%H%M%S")
     n, dst = 0, d / f"{stamp}.yaml"
     while dst.exists():
@@ -1795,7 +1804,8 @@ class Handler(BaseHTTPRequestHandler):
                                 "description": s.description,
                                 "miner": supply.miner_of(raw), "miners": supply.miner_count(raw),
                                 "resources": list(s.available_resources.keys()),
-                                "objectives": list(s.objective.keys())})
+                                "objectives": list(s.objective.keys()),
+                                "mtime": self._scenario_path(name).stat().st_mtime})
                 except Exception as e:
                     out.append({"key": name, "name": name, "error": str(e)})
             _scenario_list_cache.clear()   # only keep the latest fingerprint
@@ -2117,8 +2127,9 @@ class Handler(BaseHTTPRequestHandler):
             alts = {k: [a for a in v if isinstance(a, str)] for k, v in
                     (b.get("alts").items() if isinstance(b.get("alts"), dict) else []) if _valid_key(k) and isinstance(v, list)}
             try:
-                changed = _apply_network(flows, alts)
-                self._json(200, {"changed": changed, **(_chain_start(changed) if changed else {"todo": []})})
+                before: dict = {}
+                changed = _apply_network(flows, alts, before)
+                self._json(200, {"changed": changed, "before": before, **(_chain_start(changed) if changed else {"todo": []})})
             except Exception as e:
                 import traceback; traceback.print_exc()
                 self._json(500, {"error": str(e)})
@@ -2451,6 +2462,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "No data"})
                 return
             renamed_raw = data.get("_renamed_from")
+            auto = bool(data.get("_auto"))
             data = _clean_scenario(data)
             if renamed_raw is not None:
                 data["_renamed_from"] = renamed_raw
@@ -2460,7 +2472,7 @@ class Handler(BaseHTTPRequestHandler):
             with _save_lock:
                 moved = _draw_storage(name, data)
                 cut = _hold_claims(name, data)
-                _history_keep(name, data)
+                _history_keep(name, data, auto)
                 _write_yaml(p, data)
                 for k in [k for k in _scenario_load_cache if k[0] == name]:
                     del _scenario_load_cache[k]

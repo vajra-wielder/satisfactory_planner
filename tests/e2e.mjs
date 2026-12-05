@@ -18,6 +18,18 @@ try { playwright = require('playwright'); } catch { console.log('skip: Playwrigh
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SUITES = {};
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// A resource typed in by hand (the search box's action), and a goal of a kind:
+// obj (the most of it), must, min, max or sto — "+ Add goal", then its kind
+const addRes = async page => {
+  await page.keyboard.press('Control+k'); await page.waitForSelector('#nav-pal.show');
+  await page.keyboard.type('type in a resource'); await sleep(120); await page.keyboard.press('Enter'); await sleep(200);
+};
+const addGoal = async (page, kind = 'obj') => {
+  await page.click('#add-goal'); await sleep(150);
+  if (kind !== 'obj') { await page.locator('#kv-obj .kvr').last().locator('.kv-kind').selectOption({ value: kind }); await sleep(200); }
+};
+// saved now (Ctrl+S); it also saves by itself
+const saveNow = async page => { await page.keyboard.press('Control+s'); await sleep(900); };
 // The planner on a throwaway folder: your scenarios, plans, board and unlocks are never touched
 const SERVE = `
 import shutil, sys, tempfile
@@ -73,7 +85,7 @@ SUITES.sidebar = async ({ B, api, chromium, stop, log }) => {
     page.on('dialog', d => d.accept());
     const saves = [];
     page.on('request', r => { if (r.method() === 'POST' && /\/api\/scenarios\/round_trip$/.test(r.url())) saves.push(JSON.parse(r.postData())); });
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(800);
     const open = async (sec, field) => { if (!(await page.locator(field).isVisible())) await page.click(`#tog-${sec}`); };
@@ -83,11 +95,11 @@ SUITES.sidebar = async ({ B, api, chromium, stop, log }) => {
       await page.fill('#sc-name', 'Round Trip'); await page.dispatchEvent('#sc-name', 'change');
       await page.fill('#sc-desc', 'All the inputs');
       // a typed miner row, a fixed rate
-      await page.click('#add-res'); await sleep(150); await pick('Iron Ore');
+      await addRes(page); await pick('Iron Ore');
       const r0 = page.locator('#kv-res .nrow').last();
       await r0.locator('.n-pu').selectOption('pure'); await r0.locator('.n-ct').fill('2');
       await r0.locator('.n-sh-sel').selectOption('1');
-      await page.click('#add-res'); await sleep(150); await pick('Limestone');
+      await addRes(page); await pick('Limestone');
       await page.locator('#kv-res .nrow').last().locator('.n-ex').selectOption('fixed'); await sleep(150);
       await page.locator('#kv-res .nrow').last().locator('.n-rate-in').fill('120');
       await page.locator('#kv-res .nrow').last().locator('.n-rate-in').blur();
@@ -106,9 +118,9 @@ SUITES.sidebar = async ({ B, api, chromium, stop, log }) => {
       await page.click('#add-from'); await sleep(150); await pick('Iron Plate');
       await page.locator('#kv-from .f-rate').last().fill('20'); await page.locator('#kv-from .f-rate').last().blur();
       // goals
-      await open('goals', '#add-obj');
-      for (const [btn, item, v] of [['obj', 'Reinforced Iron Plate', '1'], ['must', 'Screw', '10'], ['min', 'Iron Rod', '5'], ['max', 'Iron Plate', '100']]) {
-        await page.click(`#add-${btn}`); await sleep(120); await pick(item);
+      await open('goals', '#add-goal');
+      for (const [kind, item, v] of [['obj', 'Reinforced Iron Plate', '1'], ['must', 'Screw', '10'], ['min', 'Iron Rod', '5'], ['max', 'Iron Plate', '100']]) {
+        await addGoal(page, kind); await pick(item);
         await page.keyboard.type(v); await page.keyboard.press('Tab'); await sleep(100);
       }
       // shards, sloops, power cap, modes
@@ -129,25 +141,26 @@ SUITES.sidebar = async ({ B, api, chromium, stop, log }) => {
     });
 
     await step('storage takes part of what it makes', async () => {
-      await page.click('#add-sto'); await sleep(150); await pick('Reinforced Iron Plate');
+      await page.waitForFunction(() => !document.getElementById('bsolve').disabled, null, { timeout: 120000 });
+      await addGoal(page, 'sto'); await pick('Reinforced Iron Plate');
       const v = +(await page.locator('#kv-sto .f-rate').last().inputValue());
       assert.ok(v > 0, `storage defaults to what it makes (${v})`);
       await page.locator('#kv-sto .f-rate').last().fill('0.5'); await page.locator('#kv-sto .f-rate').last().blur();
     });
 
-    await step('saved, reloaded and saved again: the same scenario', async () => {
-      await page.click('#bsave'); await sleep(900);
-      await page.reload(); await page.waitForFunction(() => document.querySelector('#bsolve')); await sleep(800);
-      await page.keyboard.press('Control+o'); await page.waitForSelector('#fac-drawer.show .sv-row'); await sleep(200);
-      await page.locator('.sv-row', { hasText: 'Round Trip' }).locator('button').first().click(); await sleep(1200);
-      assert.equal(await page.locator('#fac-drawer.show').count(), 0, 'the drawer goes once one is open');
-      await page.click('#bsave'); await sleep(900);
-      assert.equal(saves.length, 2, `${saves.length} saves`);
-      const [a, b] = saves.map(x => JSON.parse(JSON.stringify(x, Object.keys(x).sort())));
-      for (const k of new Set([...Object.keys(saves[0]), ...Object.keys(saves[1])]))
-        assert.deepEqual(saves[1][k], saves[0][k], `"${k}" changed on the round trip`);
+    await step('saved by itself, reloaded where it was, and saved again: the same scenario', async () => {
+      await page.locator('#sc-nt').blur(); await sleep(2500);                       // it saves by itself
+      assert.ok(saves.length >= 1, 'saved by itself');
+      assert.match(await page.locator('#bsave').innerText(), /Saved/);
+      const before = saves[saves.length - 1];
+      await page.goto(B + '/'); await page.waitForFunction(() => document.querySelector('#bsolve')); await sleep(1500);
+      assert.equal(await page.inputValue('#sc-name'), 'Round Trip', 'reopened where you left off');
+      await saveNow(page);
+      const after = saves[saves.length - 1];
+      for (const k of new Set([...Object.keys(before), ...Object.keys(after)]))
+        if (k !== '_auto') assert.deepEqual(after[k], before[k], `"${k}" changed on the round trip`);
       // and what went in is there
-      const s = saves[1];
+      const s = after;
       assert.equal(s.name, 'Round Trip'); assert.equal(s.description, 'All the inputs'); assert.equal(s.notes, 'Notes stay.');
       assert.deepEqual(s.objective, { Reinforced_Iron_Plate: 1 }); assert.deepEqual(s.must_produce, { Screw: 10 });
       assert.deepEqual(s.min_produce, { Iron_Rod: 5 }); assert.deepEqual(s.max_produce, { Iron_Plate: 100 });
@@ -185,7 +198,7 @@ SUITES.sidebar = async ({ B, api, chromium, stop, log }) => {
       assert.match(await row().locator('.sv-hist').innerText(), /No earlier versions/);   // saved twice, the same
       await page.keyboard.press('Escape'); await sleep(150);
       await open('nt', '#sc-nt'); await page.fill('#sc-nt', 'Notes changed.'); await page.dispatchEvent('#sc-nt', 'change');
-      await page.click('#bsave'); await sleep(900);
+      await saveNow(page);
       await page.keyboard.press('Control+o'); await page.waitForSelector('#fac-drawer.show .sv-row'); await sleep(200);
       await row().locator('.sv-h').click(); await sleep(400);
       const h = await row().locator('.sv-hist').innerText();
@@ -254,7 +267,7 @@ SUITES.blackboard = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(800);
     await page.click('#btn-blackboard');
@@ -352,15 +365,19 @@ SUITES.blackboard = async ({ B, api, chromium, stop, log }) => {
       const r = (await api('/api/blackboard')).layout.routes[0];
       assert.equal(r.mode, 'tractor'); assert.equal(r.trip_min, 7);
     });
-    check('planning the network redraws the band from the plan', async () => {
+    check('one Plan: joins what is on no path, ranks what to change, the network plan under it; the band redrawn', async () => {
       await page.click('#bb-tabs button[data-tab="factories"]'); await sleep(200);
+      assert.equal(await page.locator('#bb-join, #bb-trades').count(), 0, 'one button');
       await page.click('#bb-plan');
-      await page.waitForFunction(() => /Network plan|can't/.test(document.getElementById('bb-net')?.innerText || ''), null, { timeout: 60000 });
-      assert.match(await page.locator('#bb-net').innerText(), /Network plan/);
+      await page.waitForFunction(() => /network plan|can't/i.test(document.getElementById('bb-net')?.innerText || ''), null, { timeout: 60000 });
+      const t = await page.locator('#bb-net').innerText();
+      assert.match(t, /Joined 2 factories/, t);                       // wire was on no path
+      assert.match(t, /What to change, best first[\s\S]*The network plan/, t);
+      assert.equal((await api('/api/blackboard')).layout.routes.length, 2);
       assert.ok(await page.locator('.bb-band .bb-stripe').count() >= 1);
-      assert.match(await page.locator('.bb-route-load').innerText(), /train|truck|tractor|drone/);   // what the route takes
+      assert.match(await page.locator('.bb-route-load').first().innerText(), /train|truck|tractor|drone/);   // what the route takes
     });
-    check('before saving: a plan that leaves another factory short says so by Save', async () => {
+    check('a plan that leaves another factory short says so under Solve, with a re-solve', async () => {
       await page.keyboard.press('Escape'); await sleep(200);
       page.once('dialog', d => d.accept());
       await page.keyboard.press('Control+k'); await page.keyboard.type('iron'); await sleep(200); await page.keyboard.press('Enter'); await sleep(1200);
@@ -369,7 +386,7 @@ SUITES.blackboard = async ({ B, api, chromium, stop, log }) => {
       await v.fill('1'); await v.press('Enter'); await sleep(300);
       await page.click('#bsolve');
       await page.waitForFunction(() => document.getElementById('save-impact')?.style.display === '', null, { timeout: 30000 });
-      assert.match(await page.locator('#save-impact').innerText(), /frames[\s\S]*Iron Rod[\s\S]*Save and re-solve/);
+      assert.match(await page.locator('#save-impact').innerText(), /frames[\s\S]*Iron Rod[\s\S]*Re-solve frames/);
     });
 
     let failed = 0;
@@ -405,7 +422,7 @@ SUITES.nav = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(800);
     const bbOpen = () => page.evaluate(() => document.getElementById('bb-modal').classList.contains('show'));
@@ -453,40 +470,38 @@ SUITES.nav = async ({ B, api, chromium, stop, log }) => {
     await step('the palette opens a factory and an item across the factories', async () => {
       await page.keyboard.press('Control+k'); await page.keyboard.type('charlie'); await page.keyboard.press('Enter'); await sleep(700);
       assert.equal(await page.inputValue('#sc-name'), 'Charlie');
-      await page.click('#btn-goto'); await page.keyboard.type('iron plate across'); await sleep(150);
+      await page.click('#tb-rl-open'); await page.keyboard.type('iron plate across'); await sleep(150);
       await page.keyboard.press('Enter'); await sleep(800);
       assert.equal(await bbTab(), 'items');
       assert.equal(await page.inputValue('#bb-items-q'), 'Iron Plate');
       await page.keyboard.press('Escape');
     });
-    await step('Ctrl+Q: find a part on the tree — its recipes, a part to go to; sums; belts; Esc', async () => {
-      await page.keyboard.press('Control+q'); await page.waitForSelector('#gt.show');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'gt-q');
-      await page.keyboard.type('motor'); await sleep(150);
-      assert.ok(await page.locator('#gt-hits .gt-hit').count() >= 2, 'every part with the word');
-      await page.keyboard.press('Enter'); await page.waitForSelector('#gt-pop .gp-r');
+    await step('one search box: a part opens on the tree; a sum is worked out; belts are drawn; Ctrl+Q is the same box', async () => {
+      assert.equal(await page.locator('#gt-q, #btn-goto').count(), 0, 'no other box');
+      await page.keyboard.press('Control+q'); await page.waitForSelector('#nav-pal.show');
+      await page.keyboard.type('motor'); await sleep(200);
+      const parts = page.locator('#nav-pal-list .np-i').filter({ has: page.locator('span', { hasText: /Motor/ }) });
+      assert.ok(await parts.count() >= 2, 'every part with the word');
+      await page.locator('#nav-pal-list .np-i').filter({ has: page.locator('span', { hasText: /^Motor$/ }) }).first().click();
+      await page.waitForSelector('#gt-pop .gp-r');
       assert.match(await page.locator('#gt-pop .gp-h').innerText(), /^Motor/);
       const motor = page.locator('#gt-pop .gp-r').filter({ has: page.locator('.rl-n', { hasText: /^Motor$/ }) }).first();
       assert.match(await motor.innerText(), /5\/min[\s\S]*Rotor\s+10/, 'one machine each, no goal yet');
       await motor.locator('[data-go="Rotor"]').click(); await sleep(250);
       assert.match(await page.locator('#gt-pop .gp-h').innerText(), /^Rotor/, 'a part on a card goes to it');
-      await page.click('#gt-q'); await page.keyboard.type('240*2/3'); await sleep(150);
-      assert.match(await page.locator('#gt-hits').innerText(), /=\s*160/);
-      await page.fill('#gt-q', '4 x 120 into 5 x 80 + 40 + 20 + 20'); await sleep(200);
-      assert.ok(await page.locator('#gt-split svg .sp-n').count() > 0, 'the splitters and mergers, drawn');
-      assert.match(await page.locator('#gt-split .sp-h').innerText(), /4 × 120 → 5 × 80 \+ 40 \+ 2 × 20[\s\S]*splitter/);
-      await page.fill('#gt-q', '100 into 60 + 50'); await sleep(150);
-      assert.match(await page.locator('#gt-split').innerText(), /only 100\/min in/);
-      await page.keyboard.press('Escape'); await page.mouse.click(600, 500); await sleep(150);
+      await page.keyboard.press('Control+k'); await page.keyboard.type('240*2/3'); await sleep(150);
+      assert.match(await page.locator('#nav-pal-list').innerText(), /240\*2\/3 = 160/);
+      await page.fill('#nav-pal-q', '100 into 60 + 50'); await sleep(150);
+      assert.match(await page.locator('#nav-pal-list').innerText(), /only 100\/min in/);
+      await page.fill('#nav-pal-q', '4 x 120 into 5 x 80 + 40 + 20 + 20'); await sleep(200);
+      assert.match(await page.locator('#nav-pal-list').innerText(), /4 × 120 → 5 × 80 \+ 40 \+ 2 × 20[\s\S]*splitter/);
+      await page.keyboard.press('Enter'); await page.waitForSelector('#sp-full.show');
+      assert.ok(await page.locator('#sp-full svg .sp-n').count() > 0, 'the splitters and mergers, drawn');
       await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await sleep(150);
-      assert.equal(await page.locator('#gt.show').count(), 0);
-      await page.click('#tb-rl-open'); await page.waitForSelector('#gt.show');   // the top bar's box opens it too
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'gt-q');
-      await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     });
     await step('? shows every shortcut, Esc closes it', async () => {
       await page.keyboard.press('Shift+Slash'); await sleep(200);
-      assert.match(await page.locator('#nav-help').innerText(), /Go to anything[\s\S]*Solve[\s\S]*The whole map/);
+      assert.match(await page.locator('#nav-help').innerText(), /Search[\s\S]*Undo[\s\S]*the whole map/);
       await page.keyboard.press('Escape'); await sleep(150);
       assert.equal(await page.locator('#nav-help.show').count(), 0);
     });
@@ -599,7 +614,7 @@ SUITES.spare = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e.stack || e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(900);
 
@@ -630,7 +645,7 @@ SUITES.spare = async ({ B, api, chromium, stop, log }) => {
       assert.match(await row.innerText() + await row.locator('input').first().inputValue(), /Iron Ore/);
     });
     await step('saved: the import is held, and the source has the rest left', async () => {
-      await page.click('#bsave'); await sleep(900);
+      await saveNow(page);
       const sc2 = await api('/api/scenarios/next_door');
       assert.deepEqual(sc2.from_factories, [{ item: 'Iron_Ore', factory: 'iron_intermediate', rate: 20 }]);
       await page.keyboard.press('Control+m'); await page.waitForSelector('#mp-map [data-id]'); await sleep(300);
@@ -722,13 +737,13 @@ SUITES.typing = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(900);
     const away = () => page.mouse.click(900, 600);
     // type an item without picking it, then its rate (clicking into it), then click away
     async function fill(add, itemSel, rateSel, item, rate) {
-      await page.click(add); await sleep(200);
+      await (typeof add === 'string' ? page.click(add) : add()); await sleep(200);
       await page.locator(itemSel).last().click(); await page.keyboard.type(item, { delay: 10 }); await sleep(200);
       await page.locator(rateSel).last().click(); await page.keyboard.type(rate, { delay: 10 }); await sleep(150);
       await away(); await sleep(300);
@@ -741,11 +756,11 @@ SUITES.typing = async ({ B, api, chromium, stop, log }) => {
     });
     await step('a typed import and a typed storage row stay through another row and a save', async () => {
       await fill('#add-from', '#kv-from .f-item', '#kv-from .f-rate', 'Iron Plate', '5');
-      await fill('#add-sto', '#kv-sto .f-item', '#kv-sto .f-rate', 'Iron Plate', '7');
-      await page.click('#add-sto'); await page.click('#add-from'); await sleep(300);    // redraw both lists
+      await fill(() => addGoal(page, 'sto'), '#kv-sto .f-item', '#kv-sto .f-rate', 'Iron Plate', '7');
+      await addGoal(page, 'sto'); await page.click('#add-from'); await sleep(300);    // redraw both lists
       assert.equal(await page.locator('#kv-from .f-item').first().inputValue(), 'Iron Plate');
       assert.equal(await page.locator('#kv-sto .f-item').first().inputValue(), 'Iron Plate');
-      await page.click('#bsave'); await sleep(1000);
+      await saveNow(page);
       assert.equal(await page.locator('#kv-from .f-item').first().inputValue(), 'Iron Plate');
       assert.equal(await page.locator('#kv-sto .f-item').first().inputValue(), 'Iron Plate');
       const s = await api('/api/scenarios/typed');
@@ -758,16 +773,16 @@ SUITES.typing = async ({ B, api, chromium, stop, log }) => {
       const box = page.locator('#kv-sto .f-item').last();
       assert.equal(await box.inputValue(), 'Iron Plat');
       assert.equal(await box.evaluate(e => e.classList.contains('ac-bad')), true);
-      await page.click('#add-sto'); await sleep(200);
+      await addGoal(page, 'sto');
       assert.equal(await page.locator('#kv-sto .f-item').nth(-2).inputValue(), 'Iron Plat');
-      await page.click('#bsave'); await sleep(1000);
+      await saveNow(page);
       assert.equal((await api('/api/scenarios/typed')).to_storage.length, 1);
     });
     await step('goals: a typed item commits, a misspelt one is marked', async () => {
-      await page.click('#add-obj'); await sleep(150);
+      await addGoal(page);
       await page.locator('#kv-obj .kvr input').first().click(); await page.keyboard.type('reinforced iron plate', { delay: 10 });
       await page.locator('#kv-obj .kvr input[inputmode]').first().click(); await page.keyboard.type('1');
-      await page.click('#add-min'); await sleep(150);
+      await addGoal(page, 'min');
       await page.locator('#kv-min .kvr input').first().click(); await page.keyboard.type('Scre', { delay: 10 });
       await away(); await sleep(200);
       assert.equal(await page.locator('#kv-obj .kvr input').first().inputValue(), 'Reinforced Iron Plate');
@@ -775,12 +790,11 @@ SUITES.typing = async ({ B, api, chromium, stop, log }) => {
     });
 
     await step('Enter goes down the list: item, its amount, the next row — no mouse', async () => {
-      page.once('dialog', d => d.accept());                    // the earlier steps' edits aren't saved: yes, drop them
-      await page.click('#breset'); await sleep(400);
+      await page.keyboard.press('Control+o'); await page.click('#fac-new'); await sleep(400);   // a new one (the last is saved first)
       const focused = () => page.evaluate(() => { const a = document.activeElement; return `${a.closest('[id^="kv-"]')?.id} ${a.className}`; });
       const pickTyped = async (txt) => { await page.keyboard.type(txt, { delay: 10 }); await sleep(250); await page.keyboard.press('Enter'); await sleep(250); };
       // storage
-      await page.click('#add-sto'); await sleep(200);
+      await addGoal(page, 'sto');
       await pickTyped('Iron Plate');
       assert.match(await focused(), /kv-sto f-rate/, 'item → its amount');
       await page.keyboard.press('Control+a'); await page.keyboard.type('2*3'); await page.keyboard.press('Enter'); await sleep(250);
@@ -796,7 +810,7 @@ SUITES.typing = async ({ B, api, chromium, stop, log }) => {
       await page.keyboard.press('Enter'); await sleep(250);
       assert.match(await focused(), /kv-from f-item/);
       // a fixed-rate resource: resource → its rate → a new row
-      await page.click('#add-res'); await sleep(200);
+      await addRes(page);
       await page.locator('#kv-res .n-ex').last().selectOption('fixed'); await sleep(200);
       await page.locator('#kv-res .n-res').last().click();
       await pickTyped('Limestone');
@@ -812,7 +826,7 @@ SUITES.typing = async ({ B, api, chromium, stop, log }) => {
       assert.equal(await page.locator('#kv-res .nrow').count(), rows - 1);
       assert.match(await focused(), /kv-res n-rate-in/, 'back to the rate above');
       // goals: an empty last row adds no more; Backspace removes it
-      await page.click('#add-max'); await sleep(200);
+      await addGoal(page, 'max');
       await page.keyboard.type('Wire', { delay: 10 }); await sleep(250); await page.keyboard.press('Enter'); await sleep(200);
       await page.keyboard.type('9'); await page.keyboard.press('Enter'); await sleep(250);
       assert.equal(await page.locator('#kv-max .kvr').count(), 2, 'Enter after the last: a new row');
@@ -823,40 +837,47 @@ SUITES.typing = async ({ B, api, chromium, stop, log }) => {
       assert.match(await focused(), /kv-max/, 'back to the amount above');
       await page.fill('#sc-name', ''); await page.click('#sc-name'); await page.keyboard.type('Keys');
       await page.keyboard.press('Enter'); assert.match(await focused(), /sc-desc/);
+      if (!(await page.locator('#sc-sh').isVisible())) await page.click('#tog-oc');     // Limits start folded
       await page.click('#sc-sh'); await page.keyboard.type('4'); await page.keyboard.press('Enter');
       assert.match(await focused(), /sc-sl/);
       await page.keyboard.press('Enter'); assert.match(await focused(), /sc-mp/);
     });
 
-    await step('unsaved changes: a dot on the name and Save; asked before another factory replaces them', async () => {
-      const dirty = () => page.locator('#btn-factories.dirty').count();
-      const yes = d => d.accept();                              // if anything's unsaved from before: drop it
-      page.on('dialog', yes);
+    await step('it saves by itself: a moment after a change, and before another factory opens — never asking', async () => {
+      let asked = 0;
+      const count = d => { asked++; d.accept(); };
+      page.on('dialog', count);
       await page.keyboard.press('Control+o'); await page.waitForSelector('#fac-drawer.show .sv-row');
       await page.locator('.sv-row', { hasText: /^\W*iron/ }).locator('button').first().click(); await sleep(1200);
-      page.off('dialog', yes);
-      assert.equal(await dirty(), 0, 'just opened');
+      assert.equal(await page.inputValue('#sc-name'), 'iron');
       await page.fill('#sc-desc', 'changed'); await page.dispatchEvent('#sc-desc', 'change'); await sleep(300);
-      assert.equal(await dirty(), 1);
-      assert.equal(await page.locator('#bsave.dirty').count(), 1);
-      let asked = 0;
-      const no = d => { asked++; d.dismiss(); };
-      page.on('dialog', no);
+      assert.match(await page.locator('#bsave').innerText(), /Saving/);
+      await page.mouse.click(700, 500); await sleep(2500);
+      assert.equal((await api('/api/scenarios/iron')).description, 'changed');
+      assert.match(await page.locator('#bsave').innerText(), /Saved/);
+      // a change, then straight to another factory: saved on the way
+      await page.fill('#sc-desc', 'again'); await page.dispatchEvent('#sc-desc', 'change');
       await page.keyboard.press('Control+o'); await page.waitForSelector('#fac-drawer.show .sv-row');
-      await page.locator('.sv-row', { hasText: 'Typed' }).locator('button').first().click(); await sleep(800);
-      page.off('dialog', no);
-      assert.equal(asked, 1, 'asked once');
-      assert.equal(await page.inputValue('#sc-name'), 'iron', 'kept on No');
-      await page.keyboard.press('Escape');
-      await page.keyboard.press('Control+s'); await sleep(1000);
-      assert.equal(await dirty(), 0, 'saved');
-      await page.fill('#sc-desc', ''); await page.dispatchEvent('#sc-desc', 'change'); await page.keyboard.press('Control+s'); await sleep(900);
+      await page.locator('.sv-row', { hasText: 'Typed' }).locator('button').first().click(); await sleep(1200);
+      assert.equal(await page.inputValue('#sc-name'), 'Typed');
+      assert.equal((await api('/api/scenarios/iron')).description, 'again');
+      // another factory's name: not saved over it, and it says so
+      await page.fill('#sc-name', 'iron'); await page.dispatchEvent('#sc-name', 'change'); await page.mouse.click(700, 500); await sleep(2000);
+      assert.match(await page.locator('#bsave').innerText(), /another factory's name/);
+      assert.equal((await api('/api/scenarios/iron')).description, 'again');
+      await page.fill('#sc-name', 'Typed'); await page.dispatchEvent('#sc-name', 'change'); await page.mouse.click(700, 500); await sleep(2000);
+      assert.equal(asked, 0, 'never asked');
+      page.off('dialog', count);
+      // a rename: the links follow, the old name goes
+      await page.fill('#sc-name', 'Typed Two'); await page.dispatchEvent('#sc-name', 'change'); await page.mouse.click(700, 500); await sleep(2500);
+      const keys = (await api('/api/scenarios')).map(f => f.key);
+      assert.ok(keys.includes('typed_two') && !keys.includes('typed'), keys.join());
     });
 
     await step('Ctrl+Z undoes this factory\'s edits, step by step; Ctrl+Shift+Z redoes', async () => {
       const rows = () => page.evaluate(() => [...document.querySelectorAll('#kv-obj .kvr input')].filter(i => /Screw/.test(i.value)).length);
       const n0 = 0;
-      await page.click('#add-obj'); await sleep(200);
+      await addGoal(page);
       await page.keyboard.type('Screw', { delay: 10 }); await sleep(250); await page.keyboard.press('Enter'); await sleep(600);
       assert.equal(await rows(), n0 + 1);
       await page.fill('#sc-desc', 'undo me'); await page.dispatchEvent('#sc-desc', 'change'); await sleep(400);
@@ -868,7 +889,7 @@ SUITES.typing = async ({ B, api, chromium, stop, log }) => {
       assert.equal(await rows(), n0, 'the goal gone');
       await page.keyboard.press('Control+Shift+z'); await sleep(300);
       assert.equal(await rows(), n0 + 1, 'redone');
-      assert.equal(await page.locator('#bsave.dirty').count(), 1, 'an undo is a change');
+      assert.match(await page.locator('#bsave').innerText(), /Saving/, 'an undo is a change (saved too)');
     });
 
     if (errors.length) { failed++; log('FAIL page errors:\n     ' + errors.join('\n     ')); }
@@ -903,7 +924,7 @@ SUITES.infeasible = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(800);
     const solved = () => page.waitForFunction(() => !document.getElementById('bsolve').disabled, null, { timeout: 120000 });
@@ -960,7 +981,7 @@ SUITES.newalts = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(800);
     const solved = () => page.waitForFunction(() => !document.getElementById('bsolve').disabled, null, { timeout: 120000 });
@@ -1083,7 +1104,7 @@ SUITES.tree = async ({ B, api, chromium, stop, log }) => {
     globalThis.PAGE = page;
     const errors = [];
     page.on('pageerror', e => errors.push(String(e.stack || e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(800);
     const tile = i => page.locator(`#gt .gt-t[data-i="${i}"]`);
@@ -1260,7 +1281,7 @@ SUITES.build = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(800);
     await page.keyboard.press('Control+k'); await page.keyboard.type('plates'); await sleep(200); await page.keyboard.press('Enter'); await sleep(1000);
@@ -1380,7 +1401,7 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(800);
     await page.keyboard.press('Control+k'); await page.keyboard.type('plates'); await sleep(200); await page.keyboard.press('Enter'); await sleep(1000);
@@ -1455,9 +1476,9 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       await page.waitForSelector('.bb-route-load');
       assert.match(await page.locator('.bb-route-load').innerText(), /⚠ \d+ drones/);
       assert.match(await page.locator('.bb-route-load').getAttribute('title'), /Heavy: \d+ drones busy — mostly Iron Plate/);
-      assert.equal(await page.locator('#bb-grow').count(), 0);         // one way to grow: Compare trades
+      assert.equal(await page.locator('#bb-grow, #bb-trades, #bb-join').count(), 0);         // one button: Plan
       await page.click('#bb-plan');
-      await page.waitForFunction(() => /Network plan/.test(document.getElementById('bb-net')?.innerText || ''), null, { timeout: 30000 });
+      await page.waitForFunction(() => /network plan/i.test(document.getElementById('bb-net')?.innerText || ''), null, { timeout: 60000 });
       await page.keyboard.press('Escape');
     });
 
@@ -1493,12 +1514,12 @@ SUITES.trades = async ({ B, api, chromium, stop, log }) => {
     const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(B + '/');
+    await page.goto(B + '/?new');
     await page.waitForFunction(() => document.querySelector('#bsolve'));
     await sleep(600);
-    await page.click('#btn-blackboard'); await page.waitForSelector('#bb-trades');
-    await step('each trade on its own: the best first, what it adds, what it takes to move', async () => {
-      await page.click('#bb-trades');
+    await page.click('#btn-blackboard'); await page.waitForSelector('#bb-plan');
+    await step('Plan: each trade on its own, the best first, what it adds, what it takes to move', async () => {
+      await page.click('#bb-plan');
       await page.waitForFunction(() => /All of them together/.test(document.getElementById('bb-net')?.innerText || ''), null, { timeout: 60000 });
       const first = await page.locator('#bb-net .tr-row').nth(1).innerText();
       assert.match(first, /^1\. Iron (Ore|Ingot): Mine → Rods/, first);
@@ -1506,12 +1527,19 @@ SUITES.trades = async ({ B, api, chromium, stop, log }) => {
       assert.match(first, /\d+\/min · .*(car|train)/);
       assert.match(await page.locator('#bb-net').innerText(), /tried/);
     });
-    await step('Apply writes it into the factories and re-solves them', async () => {
-      page.once('dialog', dl => dl.accept());
+    await step('Apply writes it into the factories at once and re-solves them; Undo puts them back', async () => {
+      let asked = 0;
+      page.on('dialog', d => { asked++; d.accept(); });
+      const before = await api('/api/scenarios/rods');
       await page.locator('#bb-net [data-tr="0"]').click();
       await page.waitForFunction(() => /done|Re-solv|solved/i.test(document.getElementById('bb-chain')?.innerText || ''), null, { timeout: 60000 });
+      assert.equal(asked, 0, 'no confirm');
+      assert.match(await page.locator('#bb-chain').innerText(), /Applied to Rods/);
       const rods = await api('/api/scenarios/rods');
       assert.ok((rods.from_factories || []).some(f => f.factory === 'mine' && /Iron_(Ore|Ingot)/.test(f.item) && f.rate > 0), JSON.stringify(rods.from_factories));
+      await page.waitForFunction(() => !!document.getElementById('bb-undo'), null, { timeout: 60000 });
+      await page.click('#bb-undo'); await sleep(1500);
+      assert.deepEqual((await api('/api/scenarios/rods')).from_factories || [], before.from_factories || [], 'put back');
     });
     if (errors.length) { failed++; log('FAIL page errors:\n     ' + errors.join('\n     ')); }
     await browser.close();

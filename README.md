@@ -37,10 +37,11 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   2 max · 4 exact · 5 at least · 5 stored)
 - Weighted multi-item objectives
 - Resources as nodes: pick the nodes a factory mines on the 1.0 world map (every
-  node and resource-well satellite, with its purity), or type them in. Nodes one
+  node and resource-well satellite, with its purity), or type one in (search →
+  "Type in a resource"). Nodes one
   factory mines are crossed out for the others. Power shards on the extractors
-  (0–3 each, +50% clock per shard) decide how much comes out; "Spread" puts a
-  number of shards where they add the most. Water extractors are pins you drop where there's water. A fixed
+  (0–3 each, +50% clock per shard) decide how much comes out; Shards N → Place puts that
+  many where they add the most. Water extractors are pins you drop where there's water. A fixed
   rate covers anything else
 - Unused node supply: what a factory's own nodes give that its plan doesn't
   use is offered to the others. On the maps those nodes have a green ring;
@@ -183,8 +184,15 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   python supply.py unlocks from SatisfactoryTools' open 1.0 game data
 
 ### Layout — by how often you go there
-- Left: what goes in — resources, goals, solve settings, notes; Solve and
-  Save at the bottom. `[` folds it away
+- Left: what goes in — resources, goals (one list: each row's kind is max,
+  =, ≥, ≤ or store — switch it on the row), Limits (shards, sloops, power and
+  machine caps, solve modes; folded, its line says what's set), notes; Solve
+  at the bottom. `[` folds it away
+- It saves by itself, a moment after each change (Ctrl+S saves now), and
+  before another factory opens; the line under Solve says Saved. A new name
+  renames it — its links follow (⧉ in Your factories copies one); another
+  factory's name isn't saved over, it says so. History keeps one version per
+  spell of work. It opens where you left off (/?new: a blank one)
 - Middle: the production graph, with the results bar: power use (what the
   machines and extractors draw — what it takes to start it), the goals (a
   power plant's as power made), machines, space, shards, sloops, the ceiling
@@ -241,20 +249,22 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   this factory's nodes, what each gives at your miner, and about how much
   more of your goal that is (its shadow price, up to where it stops helping).
   Add & solve takes one and solves again
-- Before saving: if this plan leaves a factory that takes from it short, it
-  says so by Save — who, of what, how much — with Save and re-solve them (this
-  one, then every factory that takes from it, in order); and if it puts the
-  grid short (your saved factories' power with this plan in its place)
+- If this plan leaves a factory that takes from it short, it says so under
+  Solve — who, of what, how much — with Re-solve them (this one, then every
+  factory that takes from it, in order); and if it puts the grid short (your
+  saved factories' power with this plan in its place)
 - Undo: Ctrl+Z steps back through this factory's edits (goals, resources,
   imports, storage, picks on the tree or the map, settings), Ctrl+Shift+Z or
   Ctrl+Y forward; opening another factory starts afresh. Solving isn't undone
 
 ### Getting around
-- Go to anything (Ctrl+K or /): a system, a saved factory, an action (solve,
-  save, back up, plan the network…), or an item across your factories
+- One search box (the top bar, Ctrl+K, Ctrl+Q or /): a part (it opens on the
+  goal tree), a sum (240*2/3 = 160), belts (4 x 120 into 480: the splitters
+  and mergers), a system, a saved factory, an action (solve, back up, plan the
+  network, type in a resource…), or an item across your factories
 - The systems in a ring — the planner, then each Blackboard tab: Alt+← / Alt+→
   (or Ctrl+PgUp / PgDn, or the wheel over the top bar or the Blackboard's
-  tabs) steps through them, Alt+1 … Alt+6 jumps to one; a strip shows where
+  tabs) steps through them, Alt+1 … Alt+5 jumps to one; a strip shows where
   you are
 - Alt+↑ / Alt+↓ opens the previous / next saved factory
 - 1 / 2 / 3 / 4 the right panel's tabs, Ctrl+O your factories, Ctrl+U unlocks,
@@ -263,8 +273,6 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 - Typing in the lists (resources, imports, goals, storage): Enter goes item →
   its amount → the next row, and after the last a new one; Backspace in an
   empty row takes it away. In the single boxes Enter goes to the next
-- Unsaved changes: a dot on the factory's name in the top bar and on Save;
-  opening another factory or starting a new one asks first
 
 ### Blackboard (logistics)
 - Between factories: every saved scenario is a black box showing only what it
@@ -272,14 +280,15 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   how much of each output others take. "From factories" imports are drawn as
   paths on their own — a band per stretch, a stripe per item riding it, each
   as wide as its rate. Factories not yet placed sit in a grid laid out like the
-  map. Join factories with paths (＋ Join them all joins each to its nearest
-  by train, round trips guessed from the map distance) — train, truck,
+  map. Join factories with paths (Plan joins any factory on no path to its
+  nearest by train, round trips guessed from the map distance) — train, truck,
   tractor or drone, each with its round trip time (belts and pipes stay
   inside factories). A path is the stops one vehicle runs: drag a factory's ⇄
   onto another for a path of two, onto a path's box for one more stop; with
   three or more it runs out and back along the line (A→B→C→B→A), or ⟲ round a
   loop (A→B→C→D→A); click a stop to take it off. Any stop loads for any other
-  — on a loop, C loads the train for A by way of D. Then plan the network:
+  — on a loop, C loads the train for A by way of D. ▶ Plan, one button: what
+  to change, ranked (below), and under it the network plan:
   which recipe runs where, what crosses each path (items, stacks, and the
   freight cars, trucks, tractors or drones it keeps busy: a freight car holds
   32 stacks or 1,600 m³ in a fluid car, a truck 48, a tractor 25, a drone 9;
@@ -295,7 +304,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   (every other factory still making its goals, shipped on or kept).
   Least resources first, then least transport, then least change from each
   factory's own plan, then least space. Click a factory to open it.
-- ⚖ Compare trades: "bring Quickwire in for the computers, or send the Plastic
+- What to change (in Plan): "bring Quickwire in for the computers, or send the Plastic
   over?" — every item one factory on a path could send another on it that its
   plan makes or uses today, and every factory's own goals (made to be shipped
   on: a goal counts all a factory makes of it, kept or sent), each tried on its own on top of what they already
@@ -305,7 +314,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   trades now at the right rates: what the imports you already set would give
   at the rates the network would run them. Ranked best
   first; All of them together is the network plan; Apply writes one into the
-  factories' imports and re-solves them. "+ free nodes within N km" counts the
+  factories' imports at once and re-solves them — ↶ Undo puts them back. "+ free nodes within N km" counts the
   free nodes that close to each factory as more it could mine — and says which
   it would, per factory
 - Heavy paths: past one train (8 cars), 6 trucks or tractors, or 4 drones,
@@ -347,7 +356,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   per-recipe power for variable-power machines)
 - Enable/disable alternate recipes
 - Enable/disable machine tiers
-- Find a part (Ctrl+Q, or the box in the top bar): it opens on the goal tree
+- Find a part (the search box): it opens on the goal tree
   with its popover — every recipe that makes it, what it's used in.
   Sums work: 240*2/3 is worked out
 - Belts in the same box: `4 x 120 into 5 x 80 + 40 + 20 + 20` draws the
@@ -356,7 +365,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   them all first), the fewest structures win; spare streams loop back
   (dashed), what's left over leaves on its own belt, and a belt over your tier
   shows red. `into`, `to`, `->` or `>`; `n x rate` for n belts; sums work;
-  Enter (or a click on the drawing) shows it large
+  Enter shows it large
 - Scenario-based planning
 
 ### Interactive Graph
@@ -380,7 +389,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   (undoable)
 
 ### Scenario System
-- Save scenarios
+- Saved by themselves; copy one (⧉)
 - Load scenarios
 - Delete scenarios
 - Notes and documentation support

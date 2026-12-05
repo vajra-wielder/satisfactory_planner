@@ -143,8 +143,6 @@ export function initBlackboard({ onOpenFactory: open }) {
   document.querySelectorAll('#bb-tabs button').forEach(b =>
     b.addEventListener('click', () => showTab(b.dataset.tab)));
   $('bb-plan').addEventListener('click', planNetwork);
-  $('bb-join').addEventListener('click', joinAll);
-  $('bb-trades').addEventListener('click', compareTrades);
   $('bb-items-q').addEventListener('input', renderItems);
   window.addEventListener('resize', () => { if (isOpen()) drawRoutes(); });
 }
@@ -421,7 +419,7 @@ function drawRoutes() {
       <span class="bb-x" title="Remove this path">✕</span>
       ${items.length ? `<div class="bb-route-sum" title="${items.map(flowTitle).join('\n')}">${items.length} item${items.length > 1 ? 's' : ''} · ${fmt(total)}/min</div>` : ''}
       ${plan ? `<div class="bb-route-load ${hv ? 'heavy' : ''}" title="${(hv ? hv.long + '\n\n' : '') + vehicles(plan).long.replace(/\s+/g, ' ').replace(/"/g, '&quot;')}">${hv ? hv.short : vehicles(plan).short}</div>` : ''}`;
-    const changed = () => { NET = null; save(); drawRoutes(); renderNet(); };
+    const changed = () => { NET = null; TRADES = null; save(); drawRoutes(); renderPlan(); };
     lab.querySelector('.bb-mode').addEventListener('change', e => { rt.mode = e.target.value; changed(); });
     lab.querySelector('.bb-trip')?.addEventListener('change', e => {
       const v = Math.max(0.1, parseFloat(e.target.value) || 4);
@@ -450,63 +448,54 @@ function drawRoutes() {
   });
 }
 
-// Routes for every factory to its nearest (all of them, when there are four or
-// fewer): by train, the round trip guessed from the distance — a train covers
-// about 2 km a minute, and a minute at the stations
-function joinAll() {
+// Join what's on no path: with no paths yet, every factory to its nearest (all
+// of them, four or fewer); else each factory on none to its nearest. By train,
+// the round trip guessed from the distance — about 2 km a minute, and a minute
+// at the stations. Returns how many factories it joined.
+function autoJoin() {
   const fs = DATA?.factories || [];
   const d = (a, b) => (a.at && b.at ? Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) : null);
-  const has = (a, b) => pathOn(a, b) >= 0;
-  let added = 0;
+  const on = new Set(LAYOUT.routes.flatMap(stopsOf)), fresh = !LAYOUT.routes.length, joined = new Set();
   fs.forEach(a => {
+    if (!fresh && on.has(a.key)) return;
     const others = fs.filter(b => b.key !== a.key).sort((x, y) => (d(a, x) ?? 1e9) - (d(a, y) ?? 1e9));
-    (fs.length <= 4 ? others : others.slice(0, 2)).forEach(b => {
-      if (has(a.key, b.key)) return;
+    (fresh ? (fs.length <= 4 ? others : others.slice(0, 2)) : others.slice(0, 1)).forEach(b => {
+      if (pathOn(a.key, b.key) >= 0) return;
       const m = d(a, b);
       LAYOUT.routes.push({ stops: [a.key, b.key], loop: false, mode: 'train', trip_min: m == null ? 4 : Math.max(1, Math.round((1 + 2 * m / 2000) * 2) / 2) });
-      added++;
+      joined.add(a.key); joined.add(b.key);
     });
   });
-  NET = null; save(); drawRoutes(); renderNet();
-  const panel = $('bb-net');
-  panel.style.display = '';
-  panel.innerHTML = `<p class="bb-hint">${added ? `${added} path${added > 1 ? 's' : ''} added, by train — set each one's vehicle and round trip on its box; drag a factory's ⇄ onto a box for one more stop.
-    Then Plan network (the same outputs for the least ore and transport) or ⚖ Compare trades (what each trade would add).` : 'Every factory is already joined to its nearest.'}</p>`;
+  if (joined.size) { saveNow(); drawRoutes(); }
+  return joined.size;
 }
 
+// Plan: join what's on no path, then the network plan and every trade ranked, together
 function planNetwork() {
   const panel = $('bb-net');
-  if (!LAYOUT.routes.length) {
-    panel.style.display = '';
-    panel.innerHTML = NO_ROUTES;
-    return;
-  }
   panel.style.display = '';
-  panel.innerHTML = '<p class="bb-hint">Planning…</p>';
-  fetch('/api/network', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ routes: LAYOUT.routes }),
-  }).then(r => r.json()).then(out => { NET = out; drawRoutes(); renderNet(); })
+  if ((DATA?.factories || []).length < 2) { panel.innerHTML = '<p class="bb-hint">Save a second factory: the plan moves things between them.</p>'; return; }
+  JOINED = autoJoin();
+  NET = TRADES = null;
+  panel.innerHTML = '<p class="bb-hint">Planning — every trade, tried on its own…</p>';
+  const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+  Promise.all([post('/api/network', { routes: LAYOUT.routes }),
+               post('/api/trades', { routes: LAYOUT.routes, nearby_km: +$('bb-near-km').value || 0 })])
+    .then(([net, tr]) => { NET = net; TRADES = tr; drawRoutes(); renderPlan(); })
     .catch(e => { panel.innerHTML = `<p class="bb-warn">Planning failed: ${e.message}</p>`; });
 }
 
-function renderNet() {
-  const panel = $('bb-net');
-  if (!NET) { panel.style.display = 'none'; return; }
-  if (!NET.ok) { panel.innerHTML = `<p class="bb-warn">${NET.error}</p>`; return; }
+// The network plan, for the panel: what runs where, what crosses each path
+function netBody() {
+  if (!NET) return '';
+  if (!NET.ok) return `<p class="bb-warn">${NET.error}</p>`;
   const name = k => factory(k)?.name || k;
-  let h = `<div class="bb-net-t">Network plan <span class="bb-x" id="bb-net-close" title="Close">✕</span></div>
-    <p class="bb-hint">Fractional machines — a planning view. Solve each factory on its own for its exact build.</p>`;
+  let h = `<p class="bb-hint">Fractional machines — a planning view. Each factory is then solved on its own for its exact build.</p>`;
   if (NET.unsolved?.length) h += `<p class="bb-warn">Not solved, so held at their declared outputs: ${NET.unsolved.join(', ')}.</p>`;
-  // what the whole network mines, against each factory's own plan
-  const tot = {};
-  NET.factories.forEach(f => Object.entries(f.resources).forEach(([it, x]) => { tot[it] = (tot[it] || 0) + x.used - x.before; }));
-  const dres = Object.entries(tot).filter(([, d]) => Math.abs(d) > 0.5).sort((a, b) => a[1] - b[1])
-    .map(([it, d]) => `<span class="${d < 0 ? 'bb-ok' : 'bb-warn'}">${itemName(it)} ${d < 0 ? '' : '+'}${fmt(Math.round(d))}</span>`).join(' · ');
+  const dres = minedLine();      // what the whole network mines, against each factory's own plan
   h += `<div class="bb-kpi"><b>${fmt(NET.throughput)}/min</b> moving between factories · <b>${fmt(NET.stacks)}</b> stacks/min</div>
     <div class="bb-hint">${dres ? `Mined, against the factories' own plans: ${dres} /min` : 'Mines what the factories\' own plans do.'}</div>
-    <button class="bsm act" id="bb-apply" style="margin-top:6px" title="Write this plan into the factories, then re-solve them in order">Apply to the factories…</button>
-    <div id="bb-chain"></div>`;
+    <button class="bsm act" id="bb-apply" style="margin-top:6px" title="Write this plan into the factories, then re-solve them in order (Undo after)">Apply the network plan</button>`;
   const idle = NET.routes.filter(rt => !rt.items.length);
   NET.routes.filter(rt => rt.items.length).forEach(rt => {
     const vh = vehicles(rt), hv = heavy(rt, rt.items);
@@ -541,9 +530,33 @@ function renderNet() {
         ${hr.unit === 'per_min' ? `${itemName(hr.items[0])}/min` : `goal score (${hr.items.map(itemName).join(' + ')})`}
         — now ${fmt(hr.now)}</div>` : ''}`;
   });
-  panel.innerHTML = h;
+  return h;
+}
+// What the network mines against the factories' own plans, in a line
+function minedLine() {
+  const tot = {};
+  (NET?.factories || []).forEach(f => Object.entries(f.resources).forEach(([it, x]) => { tot[it] = (tot[it] || 0) + x.used - x.before; }));
+  return Object.entries(tot).filter(([, d]) => Math.abs(d) > 0.5).sort((a, b) => a[1] - b[1])
+    .map(([it, d]) => `<span class="${d < 0 ? 'bb-ok' : 'bb-warn'}">${itemName(it)} ${d < 0 ? '' : '+'}${fmt(Math.round(d))}</span>`).join(' · ');
+}
+
+// ── Plan: the one panel ──
+// What to change, ranked (Compare trades), and the network plan underneath —
+// each with Apply, and Undo after
+let JOINED = 0;
+function renderPlan() {
+  const panel = $('bb-net');
+  if (!NET && !TRADES) { panel.style.display = 'none'; return; }
+  panel.style.display = '';
+  const m = minedLine();
+  panel.innerHTML = `<div class="bb-net-t">Plan <span class="bb-x" id="bb-net-close" title="Close">✕</span></div>
+    ${JOINED ? `<p class="bb-hint">Joined ${JOINED} factor${JOINED > 1 ? 'ies' : 'y'} on no path to the nearest, by train — change the vehicle and trip on its box.</p>` : ''}
+    <div id="bb-chain"></div>
+    ${tradesBody()}
+    ${NET ? `<details class="bb-plan-net"${TRADES?.ok ? '' : ' open'}><summary><b>The network plan</b> — the same goals, least ore and transport${m ? `: ${m}` : ''}</summary>${netBody()}</details>` : ''}`;
   $('bb-net-close').addEventListener('click', () => { panel.style.display = 'none'; });
-  $('bb-apply').addEventListener('click', applyNet);
+  $('bb-apply')?.addEventListener('click', applyNet);
+  wireTrades(panel);
 }
 
 // ══════════════════════════════════════════════════════════
@@ -720,16 +733,20 @@ function applyNet() {
   applyFlows(flows, alts);
 }
 // Write what crosses into the factories' imports (and switch on alternates), then re-solve them in order
+// (at once — Undo puts each factory back as it was)
 function applyFlows(flows, alts = {}) {
   const name = k => factory(k)?.name || k;
-  const lines = [];
-  flows.forEach(f => lines.push(`${name(f.to)} takes ${fmt(f.rate)}/min ${itemName(f.item)} from ${name(f.from)}`));
-  Object.entries(alts).forEach(([k, a]) => lines.push(`${name(k)} switches on ${a.map(recipeName).join(', ')}`));
-  if (!lines.length) { alert('Nothing to change.'); return; }
-  if (!confirm(`Apply the network plan?\n\n${lines.join('\n')}\n\nEach factory's imports from the others are replaced by these; then they're re-solved, sources first. Each save keeps the version it replaces (Saved → ⟲).`)) return;
+  if (!flows.length && !Object.keys(alts).length) { $('bb-chain').innerHTML = '<p class="bb-hint">Nothing to change.</p>'; return; }
   fetch('/api/apply-network', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ flows, alts }) })
     .then(r => r.json()).then(d => {
       if (d.error) { $('bb-chain').innerHTML = `<p class="bb-warn">${d.error}</p>`; return; }
+      UNDO_APPLY = d.before || {};
+      const said = `<div class="bb-applied">Applied to ${(d.changed || []).map(name).join(', ') || 'nothing — already so'}
+        ${Object.keys(UNDO_APPLY).length ? '<button class="bsm" id="bb-undo" title="Put each factory back as it was, and re-solve them">↶ Undo</button>' : ''}</div>`;
+      const wireUndo = () => $('bb-undo')?.addEventListener('click', undoApply);
+      $('bb-chain').innerHTML = said; wireUndo();
+      document.dispatchEvent(new CustomEvent('factories-changed', { detail: { keys: d.changed || [] } }));
+      if (!(d.changed || []).length) return;
       document.dispatchEvent(new CustomEvent('resolve-chain-watch'));
       let seen = false;     // this run, not an earlier one
       const off = onChain(st => {
@@ -737,9 +754,22 @@ function applyFlows(flows, alts = {}) {
         if (!el) { off(); return; }
         if (st.running) seen = true;
         if (!seen) return;
-        el.innerHTML = chainHTML(st);
+        el.innerHTML = said + chainHTML(st); wireUndo();
         if (!st.running) { off(); openBlackboard(); }
       });
+    });
+}
+// Undo an Apply: each factory back to the version kept just before, then re-solved
+let UNDO_APPLY = {};
+function undoApply() {
+  const keys = Object.keys(UNDO_APPLY);
+  Promise.all(keys.map(k => fetch(`/api/history/${k}/${UNDO_APPLY[k]}/restore`, { method: 'POST' })))
+    .then(() => {
+      UNDO_APPLY = {};
+      $('bb-chain').innerHTML = `<p class="bb-hint">Put back: ${keys.map(k => factory(k)?.name || k).join(', ')}.</p>`;
+      document.dispatchEvent(new CustomEvent('factories-changed', { detail: { keys } }));
+      document.dispatchEvent(new CustomEvent('resolve-chain', { detail: { keys } }));
+      openBlackboard();
     });
 }
 
@@ -753,21 +783,10 @@ function applyFlows(flows, alts = {}) {
 // what it frees with the goals held, and the vehicles it keeps busy. All of
 // them together is the network plan. Free nodes nearby can count as more to mine.
 let TRADES = null;
-const NO_ROUTES = `<p class="bb-hint">No paths yet: the planner only moves things between factories you've joined.
-  Click <b>＋ Join them all</b> (each to its nearest, by train), or drag a factory's ⇄ onto another.</p>`;
-function compareTrades() {
-  const panel = $('bb-net');
-  panel.style.display = '';
-  if (!LAYOUT.routes.length) { panel.innerHTML = NO_ROUTES; return; }
-  panel.innerHTML = '<p class="bb-hint">Trying each trade on its own…</p>';
-  fetch('/api/trades', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ routes: LAYOUT.routes, nearby_km: +$('bb-near-km').value || 0 }) })
-    .then(r => r.json()).then(d => { TRADES = d; renderTrades(); })
-    .catch(e => { panel.innerHTML = `<p class="bb-warn">Comparing failed: ${e.message}</p>`; });
-}
-function renderTrades() {
-  const panel = $('bb-net'), d = TRADES;
-  if (!d?.ok) { panel.innerHTML = `<p class="bb-warn">${d?.error || 'Nothing to compare.'}</p>`; return; }
+function tradesBody() {
+  const d = TRADES;
+  if (!d) return '';
+  if (!d.ok) return `<p class="bb-warn">${d.error || 'Nothing to compare.'}</p>`;
   const nm = k => d.names?.[k] || k;
   const pc = v => `${v > 0 ? '+' : ''}${Math.abs(v) >= 10 ? v.toFixed(0) : v.toFixed(1)}%`;
   const gains = t => Object.entries(t.gain || {}).flatMap(([k, gs]) => Object.entries(gs).map(([it, p]) =>
@@ -801,8 +820,7 @@ function renderTrades() {
     .filter(([, g]) => g.then - g.now > Math.max(0.01, 0.01 * g.now))
     .map(([it, g]) => `<span class="tr-g">${g.now > 1e-6 ? pc(100 * (g.then - g.now) / g.now) : `${fmt(g.then)}/min`}</span> ${itemName(it)} <span class="n-hint">at ${nm(k)}, ${fmt(g.now)} → ${fmt(g.then)}/min</span>`)).join(' · ');
   const declared = (d.now.flows || []).filter(f => f.rate > 0.05);
-  panel.innerHTML = `<div class="bb-net-t">Compare trades <span class="bb-x" id="bb-net-close" title="Close">✕</span></div>
-    <p class="bb-hint">Each trade below on its own, on top of today's trades at the right rates — no goal goes down for it.
+  return `<p class="bb-hint">What to change, best first: each trade on its own, on top of today's trades at the right rates — no goal goes down for it.
       ${d.tried} tried${d.unsolved?.length ? `; not solved, so held at their declared outputs: ${d.unsolved.join(', ')}` : ''}.</p>
     ${nowNear ? `<div class="bb-hint" style="margin-top:4px">From free nodes nearby, as things are — mined in every option below:</div>${nowNear}` : ''}
     ${vsSaved ? `<div class="tr-row"><div class="tr-h"><span>Your trades now, at the right rates</span><button class="bsm act" id="tr-now" title="Write these rates into the factories' imports, then re-solve">Apply</button></div>
@@ -812,11 +830,13 @@ function renderTrades() {
       <div class="n-hint">${shipments(all.flows) || 'nothing more to send'}</div></div>
     ${d.trades.length ? d.trades.map(row).join('') : '<p class="bb-hint">No single trade adds to a goal or frees anything.</p>'}
     ${d.no_effect?.length ? `<details class="bb-hint" style="margin-top:8px"><summary>${d.no_effect.length} change nothing</summary>
-      ${d.no_effect.map(([a, b, it]) => `${itemName(it)} ${nm(a)} → ${nm(b)}`).join(' · ')}</details>` : ''}
-    <div id="bb-chain"></div>`;
-  $('bb-net-close').addEventListener('click', () => { panel.style.display = 'none'; });
-  $('tr-all').addEventListener('click', () => applyFlows(all.flows || []));
-  $('tr-now')?.addEventListener('click', () => applyFlows(declared));
+      ${d.no_effect.map(([a, b, it]) => `${itemName(it)} ${nm(a)} → ${nm(b)}`).join(' · ')}</details>` : ''}`;
+}
+function wireTrades(panel) {
+  const d = TRADES;
+  if (!d?.ok) return;
+  $('tr-all')?.addEventListener('click', () => applyFlows(d.all.flows || []));
+  $('tr-now')?.addEventListener('click', () => applyFlows((d.now.flows || []).filter(f => f.rate > 0.05)));
   panel.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', () => applyFlows(d.trades[+b.dataset.tr].flows || [])));
 }
 

@@ -553,17 +553,16 @@ function searchHits(q) {
     .filter(x => words.every(w => x.n.includes(w)))
     .sort((a, b) => (b.n.startsWith(words[0]) - a.n.startsWith(words[0])) || a.n.length - b.n.length).slice(0, 12).map(x => x.i);
 }
-const isSum = t => /[\d)]\s*[-+*/%]\s*[\d(.]|^\(/.test(t) && evalExpr(t) !== null;
-let HIT = 0;
-// "4 x 120 into 5 x 80 + 40 + 20 + 20": the splitters and mergers for it, drawn
-function drawSplit(q) {
-  const el = $('gt-split'), p = q && parseSplit(q, evalExpr);
-  el.style.display = p ? 'block' : 'none';
-  if (!p) return false;
+export const isSum = t => /[\d)]\s*[-+*/%]\s*[\d(.]|^\(/.test(t) && evalExpr(t) !== null;
+// "4 x 120 into 5 x 80 + 40 + 20 + 20": the splitters and mergers for it — {title, html}, or null
+export function splitFor(q) {
+  const p = q && parseSplit(q, evalExpr);
+  if (!p) return null;
   const tier = PROGRESS.belt, cap = TRANSPORT.belts?.[tier] ?? Infinity;
   const d = design(p.ins, p.outs, { cap });
   const list = v => { const c = new Map(); v.forEach(r => c.set(r, (c.get(r) || 0) + 1)); return [...c].map(([r, n]) => (n > 1 ? `${n} × ` : '') + num(r)).join(' + '); };
-  if (d.error) { el.innerHTML = `<div class="sp-h">${list(p.ins)} → ${list(p.outs)}</div><p class="n-warn">${esc(d.error)}</p>`; return true; }
+  const title = `${list(p.ins)} → ${list(p.outs)}`;
+  if (d.error) return { title, error: d.error, html: `<div class="sp-h">${title}</div><p class="n-warn">${esc(d.error)}</p>` };
   const notes = [
     d.merged && 'The belts merge into one first.',
     d.loop > 1e-6 && `${num(d.loop)}/min loops back into the belt it came from (dashed).`,
@@ -576,33 +575,17 @@ function drawSplit(q) {
   const fp = same && p.outs.length > 1 && feedPattern(p.ins[0], p.outs.length);
   const words = fp ? `<p class="fd-w">${fp.spare ? `Merge ${fp.spare} looped-back belt${fp.spare > 1 ? 's' : ''} into it (${num(fp.load)}/min), then s` : 'S'}plit ${
     fp.splits.map(x => `${x}`).join(' → ')} ways, each belt again: ${fp.ends} belts of ${num(fp.each)}/min${fp.spare ? ` — ${p.outs.length} out, ${fp.spare} back` : ''}.</p>` : '';
-  el.innerHTML = `<div class="sp-h">${list(p.ins)} → ${list(p.outs)}<span><b>${d.splitters}</b> splitter${d.splitters === 1 ? '' : 's'} · <b>${d.mergers}</b> merger${d.mergers === 1 ? '' : 's'}</span></div>${words}
-    <div class="sp-d">${splitSVG(d.graph, num)}</div>${notes.map(n => `<p class="n-hint">${n}</p>`).join('')}`;
-  return true;
+  return { title, summary: `${d.splitters} splitter${d.splitters === 1 ? '' : 's'} · ${d.mergers} merger${d.mergers === 1 ? '' : 's'}`,
+    html: `<div class="sp-h">${title}<span><b>${d.splitters}</b> splitter${d.splitters === 1 ? '' : 's'} · <b>${d.mergers}</b> merger${d.mergers === 1 ? '' : 's'}</span></div>${words}
+    <div class="sp-d">${splitSVG(d.graph, num)}</div>${notes.map(n => `<p class="n-hint">${n}</p>`).join('')}` };
 }
-function drawSearch() {
-  const q = $('gt-q').value.trim(), out = $('gt-hits');
-  if (drawSplit(q) || !q) { out.style.display = 'none'; return; }
-  out.style.display = 'block';
-  if (isSum(q)) { out.innerHTML = `<div class="gt-sum">${esc(q)} = <b>${num(evalExpr(q))}</b></div>`; return; }
-  const hits = searchHits(q);
-  HIT = Math.min(HIT, Math.max(0, hits.length - 1));
-  out.innerHTML = hits.length ? hits.map((i, n) => {
-    const t = T?.tiles[i];
-    return `<div class="gt-hit ${n === HIT ? 'on' : ''}" data-hit="${i}"><span>${esc(itemName(i))}</span>
-      <span class="n-hint">${t && !t.ghost ? 'on the tree' : 'not yet'}</span></div>`;
-  }).join('') : '<div class="n-hint" style="padding:6px 8px">No part by that name</div>';
+export const showSplit = sp => openSplit(sp.title, sp.html);
+/** Parts by name, for the one search box: [{item, onTree}] */
+export function partHits(q) {
+  return searchHits(q).map(i => ({ item: i, onTree: !!(T?.tiles[i] && !T.tiles[i].ghost) }));
 }
-function goHit(i) {
-  $('gt-q').value = ''; drawSearch(); $('gt-q').blur();
-  openPart(i);
-}
-/** Ctrl+Q / the top bar's box: the tree, and its search. */
-export function openSearch() {
-  showTree(true);
-  const q = $('gt-q');
-  q.focus(); q.select();
-}
+/** The tree, at a part: its popover open. */
+export function goPart(i) { showTree(true); openPart(i); }
 
 // ── Pan, zoom, clicks, hover ──────────────────────────────
 export function initTree() {
@@ -610,31 +593,11 @@ export function initTree() {
   if (!box || box._wired) return;
   box._wired = true;
   $('btn-tree')?.addEventListener('click', () => showTree(!treeShown()));
-  $('tb-rl-open')?.addEventListener('click', openSearch);
   $('gt-close').addEventListener('click', () => showTree(false));
   $('gt-next').addEventListener('change', e => { NEXT = e.target.checked; renderTree(); });
   $('gt-fit').addEventListener('click', () => { fitNext = true; draw(); });
-  const q = $('gt-q');
-  q.addEventListener('input', () => { HIT = 0; drawSearch(); });
-  q.addEventListener('keydown', e => {
-    const hits = [...$('gt-hits').querySelectorAll('[data-hit]')];
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (!hits.length) return;
-      HIT = (HIT + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length; drawSearch();
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      const sp = $('gt-split');
-      if (sp.style.display === 'block' && sp.querySelector('svg')) openSplit(sp.querySelector('.sp-h')?.firstChild?.textContent?.trim() || 'Splitters and mergers', sp.innerHTML);
-      else if (hits[HIT]) goHit(hits[HIT].dataset.hit);
-    } else if (e.key === 'Escape') { e.preventDefault(); q.value = ''; drawSearch(); q.blur(); }
-  });
-  $('gt-hits').addEventListener('mousedown', e => { const h = e.target.closest('[data-hit]'); if (h) { e.preventDefault(); goHit(h.dataset.hit); } });
-  q.addEventListener('blur', () => setTimeout(() => { $('gt-hits').style.display = 'none'; }, 150));
-  q.addEventListener('focus', drawSearch);
-
   box.addEventListener('wheel', e => {
-    if (e.target.closest('#gt-pop, #gt-hits, #gt-split') || !VIEW) return;
+    if (e.target.closest('#gt-pop') || !VIEW) return;
     e.preventDefault();
     const r = box.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
     const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;

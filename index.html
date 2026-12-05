@@ -147,9 +147,9 @@ html, body {
 
 /* Recipe lookup: a box in the top bar that opens the Recipes window */
 #tb-rl-wrap { position: absolute; left: 50%; transform: translateX(-50%); flex-shrink: 0; }
-#tb-rl-open { display: flex; align-items: center; gap: 8px; width: 300px; padding: 5px 8px; background: var(--p3);
+#tb-rl-open { display: flex; align-items: center; gap: 8px; width: 340px; padding: 5px 8px; background: var(--p3);
   border: 1px solid var(--b); border-radius: var(--rsm); color: var(--t3); font-family: var(--mono); font-size: 12px; cursor: text; }
-#tb-rl-open span { flex: 1; text-align: left; }
+#tb-rl-open span { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #tb-rl-open:hover { border-color: var(--acc); }
 #tb-rl-open kbd { font-size: 9px; }
 .rl-m, .rl-alt { font-size: 9px; padding: 1px 5px; border-radius: 3px; font-family: var(--mono); font-weight: 600; flex: none; }
@@ -197,8 +197,8 @@ html, body {
 
 /* Rail buttons */
 .rail-btn {
-  display: flex; align-items: center; justify-content: center;
-  width: 32px; height: 32px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 40px; height: 40px;
   border-radius: var(--rsm);
   border: 1px solid transparent;
   background: transparent; color: var(--t3);
@@ -206,6 +206,7 @@ html, body {
   transition: color .12s, background .12s, border-color .12s;
 }
 .rail-btn:hover { color: var(--t2); background: var(--p3); }
+.rail-l { font-size: 8.5px; line-height: 1; letter-spacing: -.01em; }
 .rail-btn.act   { color: var(--acc); background: var(--acc-glow); border-color: var(--b); }
 
 /* ── Full sidebar content ─────────────────────────────────── */
@@ -262,7 +263,7 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
    KV ROWS
 ══════════════════════════════════════════════════════════ */
 .kvr {
-  display: grid; grid-template-columns: 1fr 74px 20px;
+  display: grid; grid-template-columns: 54px 1fr 64px 20px;
   gap: 3px; margin-bottom: 3px; align-items: center;
 }
 .bi {
@@ -276,6 +277,16 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .nrow { border: 1px solid var(--b); border-radius: 5px; padding: 3px; margin-bottom: 4px; }
 .nrow-1 { display: grid; grid-template-columns: 1fr 116px 20px 20px; gap: 3px; align-items: center; }
 .nrow-1.nrow-from { grid-template-columns: 1fr 74px 20px; }
+.nrow-1.nrow-sto { grid-template-columns: 54px 1fr 64px 20px; }
+.save-st { font-size: 11px; color: var(--t3); margin-top: 5px; min-height: 14px; cursor: pointer; text-align: center; }
+.bb-applied { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--ok, #34d399); font-size: 12px; }
+.bb-plan-net { margin-top: 10px; border-top: 1px solid var(--b); padding-top: 6px; }
+.bb-plan-net > summary { cursor: pointer; font-size: 12px; color: var(--t2); }
+.save-st.warn { color: var(--warn, #f59e0b); }
+.kv-kind { font-size: 11px; padding: 3px 2px; min-width: 0; color: var(--acc); font-weight: 600; }
+.goals-list #kv-sto .nrow { border: none; padding: 0; margin-bottom: 3px; }
+.goals-list #kv-sto .nrow-2:empty, .goals-list #kv-sto .nrow-2:has(.f-note:empty) { display: none; }
+.goals-list #kv-sto .nrow-2 { margin: 0 0 2px 57px; }
 .nrow-2 { display: flex; flex-wrap: wrap; gap: 3px 5px; align-items: center; margin-top: 3px; font-size: 11px; color: var(--t3); }
 .nrow select { font-size: 11px; min-width: 0; padding: 3px 4px; }
 .nrow-2 select { width: auto; flex: none; }
@@ -985,16 +996,12 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
     <span id="tb-fac-name">New Factory</span> <span class="tb-caret">▾</span>
   </button>
   <div id="tb-rl-wrap">
-    <button id="tb-rl-open" title="Find a part on the goal tree — its recipes, what it's used in, its goals; sums; belts: 4 x 120 into 480  (Ctrl+Q)">
+    <button id="tb-rl-open" title="One box for everything: a part (its recipes, uses and goals), a sum, belts (4 x 120 into 480), a factory, an action, an item across your factories  (Ctrl+K)">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-      <span>Find a part</span><kbd>Ctrl Q</kbd>
+      <span>Search parts, sums, factories…</span><kbd>Ctrl K</kbd>
     </button>
   </div>
   <div style="display:flex;align-items:center;gap:6px;margin-left:auto">
-    <button id="btn-goto" class="tb-action-btn" title="Go to a system, a factory, an action or an item across your factories  (Ctrl+K)">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
-      Go to <kbd>Ctrl K</kbd>
-    </button>
     <button id="btn-keys" class="tb-action-btn" title="Every shortcut  (?)">?</button>
     <button id="btn-blackboard" class="tb-action-btn" title="Blackboard — logistics between and inside factories  (Ctrl+P · Alt+→ to step through its tabs)">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1030,12 +1037,11 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
           <p class="n-hint">What comes in: the nodes this factory mines, and what it takes from other factories.</p>
           <div class="n-tools">
             <button class="bsm act" id="btn-map-pick" title="Pick the nodes this factory mines on the world map  (Ctrl+M)">🗺 Pick on map</button>
-            <span class="n-tools-sh">⚡ <input type="number" id="sh-spread" min="0" step="1" placeholder="0" title="Power shards for the extractors"/>
-              <button class="bsm" id="btn-spread" title="Put these shards on the extractors where they add the most">Spread</button></span>
+            <span class="n-tools-sh" title="Power shards on the extractors: this many, put where they add the most">Shards <input type="number" id="sh-spread" min="0" step="1" placeholder="0"/>
+              <button class="bsm" id="btn-spread" title="Put these shards on the extractors where they add the most">Place</button></span>
             <span class="n-hint" id="sh-total" style="margin:0"></span>
           </div>
           <div id="kv-res"></div>
-          <button class="arb" id="add-res">+ Type in a Node</button>
           <div class="goals-group" style="margin-top:8px">
             <div style="font-size:11px;color:var(--t3);margin-bottom:4px">From factories <span style="color:var(--t4);font-size:10px">— made by your other saved factories</span></div>
             <div id="kv-from"></div>
@@ -1057,30 +1063,9 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
             <button class="bsm act" id="btn-tree" title="What your resources can become — click a part there to set its goals  (T)">🌳 Goal tree</button>
             <span class="n-hint" style="margin:0">set goals on what your resources make</span>
           </div>
-          <div class="goals-group">
-            <div style="font-size:11px;color:var(--t3);margin-bottom:4px">Maximize <span style="color:var(--t4);font-size:10px">— weight sets priority between items</span></div>
-            <div id="kv-obj"></div>
-            <button class="arb" id="add-obj">+ Add</button>
-          </div>
-          <div class="goals-group">
-            <div style="font-size:11px;color:var(--t3);margin-bottom:4px">Produce exactly</div>
-            <div id="kv-must"></div>
-            <button class="arb" id="add-must">+ Add</button>
-          </div>
-          <div class="goals-group">
-            <div style="font-size:11px;color:var(--t3);margin-bottom:4px">At least &ge;</div>
-            <div id="kv-min"></div>
-            <button class="arb" id="add-min">+ Add</button>
-          </div>
-          <div class="goals-group">
-            <div style="font-size:11px;color:var(--t3);margin-bottom:4px">At most &le;</div>
-            <div id="kv-max"></div>
-            <button class="arb" id="add-max">+ Add</button>
-          </div>
-          <div class="goals-group">
-            <div style="font-size:11px;color:var(--t3);margin-bottom:4px">To storage <span style="color:var(--t4);font-size:10px">— out of what it makes, into a Dimensional Depot or a stockpile; it makes at least this</span></div>
-            <div id="kv-sto"></div>
-            <button class="arb" id="add-sto">+ Add to Storage</button>
+          <div class="goals-list">
+            <div id="kv-obj"></div><div id="kv-must"></div><div id="kv-min"></div><div id="kv-max"></div><div id="kv-sto"></div>
+            <button class="arb" id="add-goal" title="A goal: the most of an item (max), exactly (=), at least (≥), at most (≤), or into storage — switch it on the row">+ Add goal</button>
           </div>
           <div id="sent-out"></div>
         </div>
@@ -1088,9 +1073,9 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
       <div class="pc" id="sec-oc">
         <div class="pt" id="tog-oc">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-          Solve Settings <span class="sec-sum" id="sum-oc"></span><span class="chev" style="margin-left:auto">&#9660;</span>
+          Limits <span class="sec-sum" id="sum-oc"></span><span class="chev" style="margin-left:auto">&#9654;</span>
         </div>
-        <div class="secb">
+        <div class="secb" style="display:none">
           <div class="bgrid">
             <div class="bcard"><div class="blbl sh">&#x1F4CE; Shards</div><input type="number" id="sc-sh" placeholder="0" min="0" step="1"/><div style="font-size:10px;color:var(--t3);margin-top:2px">For its machines</div></div>
             <div class="bcard"><div class="blbl sl">&#x1F52E; Sloops</div><input type="number" id="sc-sl" placeholder="0" min="0" max="106" step="1"/><div style="display:flex;align-items:center;justify-content:space-between;margin-top:2px"><span style="font-size:10px;color:var(--t3);white-space:nowrap">Max 106</span><div class="seg" id="sl-mode" title="Dive: fast somersloop placement, certified ≥95% of the best. Exact: the full integer search — slower on big plans, for comparing against the dive."><button type="button" data-mode="dive" class="on">Dive</button><button type="button" data-mode="exact">Exact</button></div></div></div>
@@ -1127,10 +1112,7 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
       <div style="display:flex;gap:5px"><button class="bsolve" id="bsolve">&#9654; Solve</button>
         <button class="bsm" id="bauto" title="Solve by itself a moment after each change">Auto</button></div>
       <div id="save-impact" style="display:none"></div>
-      <div style="display:flex;gap:5px;margin-top:5px">
-        <button class="bsm" style="flex:1" id="bsave">&#x1F4BE; Save</button>
-        <button class="bsm" id="breset" title="Reset all fields">&#8635;</button>
-      </div>
+      <div id="bsave" class="save-st"></div>
     </div>
   </div>
 </aside>
@@ -1139,9 +1121,6 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
   <canvas id="gc"></canvas>
   <div id="gt">
     <svg id="gt-e"></svg><div id="gt-c"></div>
-    <div class="gt-find"><input id="gt-q" type="text" placeholder="A part, a sum, or 4 x 120 into 480" autocomplete="off" spellcheck="false"
-        title="A part: its recipes and goals. A sum: worked out. Belts — 4 x 120 into 5 x 80 + 40 + 20 + 20 — the splitters and mergers for it"/>
-      <div id="gt-hits"></div><div id="gt-split"></div></div>
     <div class="gt-bar">
       <span class="gt-count n-hint"></span>
       <label class="gt-nx" title="Faded: what you can't make yet — other resources, milestones not done. Click one for what it needs"><input type="checkbox" id="gt-next"/> What's next</label>
@@ -1198,13 +1177,13 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
   </div>
   <div id="dk-rail">
     <button class="rail-btn" data-dk="analysis" title="Analysis: what limits this plan  (1)">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></button>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span class="rail-l">Analysis</span></button>
     <button class="rail-btn" data-dk="alts" title="Alternates worth unlocking, and how the solver pruned the recipes  (2)">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></svg><span class="dk-badge" id="dkb-alts"></span></button>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></svg><span class="rail-l">Alts</span><span class="dk-badge" id="dkb-alts"></span></button>
     <button class="rail-btn" data-dk="build" title="Build cost: machines and materials  (3)">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"/><path d="M5 20V8l7-5 7 5v12"/><path d="M9 20v-6h6v6"/></svg><span class="dk-badge" id="bcc"></span></button>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"/><path d="M5 20V8l7-5 7 5v12"/><path d="M9 20v-6h6v6"/></svg><span class="rail-l">Build</span><span class="dk-badge" id="bcc"></span></button>
     <button class="rail-btn" data-dk="issues" title="Issues from the last solve  (4)">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span class="dk-badge" id="btn-issues-count"></span></button>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span class="rail-l">Issues</span><span class="dk-badge" id="btn-issues-count"></span></button>
   </div>
 </aside>
 <div id="bb-modal">
@@ -1221,11 +1200,9 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
     </div>
     <div id="bb-factories" class="bb-pane">
       <div class="bb-bar">
-        <button id="bb-join" class="bsm" title="Join every factory to its nearest ones by train — round trips guessed from the distance on the map (change them on each line)">＋ Join them all</button>
-        <button id="bb-plan" class="bsm" style="border-color:var(--acc);color:var(--acc)" title="Same outputs, least ore and transport">Plan network</button>
-        <button id="bb-trades" class="bsm" style="border-color:var(--acc);color:var(--acc)" title="Each thing one factory could send another, on its own: what it adds to the goals, what it frees, what it takes to move">⚖ Compare trades</button>
+        <button id="bb-plan" class="bsm act" title="Joins any factory on no path to its nearest, then: what to change between your factories, ranked — and the network plan. Apply any of it; Undo after">▶ Plan</button>
         <label class="bb-near" title="Free nodes this close to a factory's own count as more it could mine (0: none)">+ free nodes within <input id="bb-near-km" type="number" min="0" step="0.5" value="0"/> km</label>
-        <span>Drag a factory's ⇄ onto another for a path, or onto a path's box for one more stop (⟲ makes it a loop) · click a factory's name to open it</span>
+        <span>Paths: drag a factory's ⇄ onto another, or onto a path's box for one more stop (⟲ a loop) · click a name to open it</span>
       </div>
       <div style="position:relative;flex:1;display:flex;min-height:0">
         <div id="bb-board"><svg id="bb-links"></svg></div>
