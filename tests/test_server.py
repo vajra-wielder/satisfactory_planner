@@ -3,6 +3,7 @@ factories together (claims, owed outputs, re-solve order, a network plan,
 history, reading a save), the Blackboard's data, the HTTP API with odd and
 bad input, and the supply (nodes, shards, wells, geysers, imports)."""
 import json
+import math
 import shutil
 import struct
 import tempfile
@@ -177,6 +178,38 @@ class Chain(_Temp):
         self.assertEqual(len(server._history("dst")), 1)                             # the old one is kept
         kept = yaml.safe_load((server.HISTORY_DIR / "dst" / f"{before['dst']}.yaml").read_text())
         self.assertEqual(kept["from_factories"][0]["item"], "Rubber")                # it is the one from before
+
+
+class SaveSites(_Temp):
+    def test_factories_from_a_save(self):
+        # the save's nodes no factory has, grouped by where they are; its machines
+        # nearby say what each site makes — the ends of its lines are its goals
+        known = supply.map_nodes()
+        iron = [n for n in known.values() if n["r"] == "Iron_Ore" and not n.get("w")][:1]
+        near = sorted((n for n in known.values() if n["r"] in ("Iron_Ore", "Limestone") and not n.get("w") and n["id"] != iron[0]["id"]),
+                      key=lambda n: (n["x"] - iron[0]["x"]) ** 2 + (n["y"] - iron[0]["y"]) ** 2)[:1]
+        far = max((n for n in known.values() if n["r"] == "Crude_Oil" and not n.get("w")),
+                  key=lambda n: (n["x"] - iron[0]["x"]) ** 2 + (n["y"] - iron[0]["y"]) ** 2)
+        x, y = iron[0]["x"], iron[0]["y"]
+        server.SAVE_NODES_PATH.parent.mkdir(parents=True, exist_ok=True)
+        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "w.sav", "nodes": [iron[0]["id"], near[0]["id"], far["id"]],
+            "machines": [["Smelter", "Iron_Ingot", x + 20, y], ["Constructor", "Iron_Plate", x + 30, y], ["Constructor", "Iron_Rod", x + 40, y]]}))
+        sites = server._save_sites()
+        self.assertEqual(len(sites), 2 if math.hypot(near[0]["x"] - x, near[0]["y"] - y) <= server._SITE_GAP else 3)
+        first = sites[0] if sites[0]["machines"] else next(s for s in sites if s["machines"])
+        self.assertEqual(first["machines"], 3)
+        self.assertEqual(first["goals"], {"Iron_Plate": 1, "Iron_Rod": 1})          # ingots are used there: not a goal
+        self.assertEqual(first["name"], "Iron Plate site")
+        oil = next(s for s in sites if "Crude_Oil" in s["resources"])
+        self.assertEqual(oil["scenario"]["resource_nodes"][0]["extractor"], "Oil_Extractor")
+        # a node a factory already mines is in no site
+        self.save("mine", resource_nodes=[{"resource": "Crude_Oil", "extractor": "Oil_Extractor", "nodes": [far["id"]]}])
+        self.assertFalse(any("Crude_Oil" in s["resources"] for s in server._save_sites()))
+        # made: saved as a factory with its nodes and goals
+        first_key = first["key"]
+        data = server._clean_scenario(first["scenario"])
+        self.assertEqual(data["objective"], {"Iron_Plate": 1, "Iron_Rod": 1})
+        self.assertTrue(first_key.startswith("iron_plate_site"))
 
 
 class History(_Temp):

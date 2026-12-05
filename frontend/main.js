@@ -10,7 +10,7 @@
  */
 import { SC, RESULT, RECIPES, PROGRESS, keyOf, setResult, resetSC, setAllItems, setRecipes, buildItemDisplay, setExtractors, nextSolveSeq, solveSeq, itemName, fetchBoot, fetchScenarios, fetchScenario, saveScenario, deleteScenario, solveScenario } from './state.js';
 import { toggleSec, addKv, fillUI, readUI, setUnlockedSaver, setUnlockedAlts, renderMachines, updMachBadge, addNode, addFrom, addLeftovers, pickOnMap, spreadShards, minerOf, refreshOutputs, applyCut, onResult, setStorage, shortfalls, KVS, renderKv, syncKv } from './sidebar.js';
-import { startChain, watchChain, onChain, chainHTML, pinned, pinPlan, unpin, openCompare, openWarn, closeWarn, renderResultsBar, renderBuildCost, toggleBC, setBuildSelf, renderSaved, renderIssues, openAnalysis, closeAnalysis, showAnalysis } from './ui.js';
+import { openSites, startChain, watchChain, onChain, chainHTML, pinned, pinPlan, unpin, openCompare, openWarn, closeWarn, renderResultsBar, renderBuildCost, toggleBC, setBuildSelf, renderSaved, renderIssues, openAnalysis, closeAnalysis, showAnalysis } from './ui.js';
 import { uploadSave, changesHTML, wireChanges, openUnlockedModal, refreshNewAlts } from './unlocks.js';
 import { initTree, renderTree, showTree, treeShown, partHits, goPart, isSum, splitFor, showSplit } from './goal-tree.js';
 import { evalExpr } from './sidebar.js';
@@ -297,6 +297,7 @@ function handleSolve(e) {
   const btn = document.getElementById('bsolve');
   btn.disabled = true;
   btn.textContent = 'Solving…';
+  paintDirty();
 
   // Animated progress dots
   const _dotFrames = ['Solving·', 'Solving··', 'Solving···', 'Solving…'];
@@ -363,6 +364,7 @@ function handleSolve(e) {
       solveAbort = null;
       btn.disabled = false;
       btn.textContent = '▶ Solve';
+      paintDirty();
       renderResultsBar();
       renderBuildCost();
       initLayout();
@@ -390,12 +392,12 @@ function autoSave(delay = 1200) {
     // in a box: a little longer (each keystroke starts the wait again)
     const typing = document.activeElement?.closest?.('#sidebar') && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
     if (typing && delay < 2500) { autoSave(2500); return; }
-    handleSave(false, true);
+    handleSave(true);
   }, delay);
 }
 function nameTaken(key) { return key !== LOADED_KEY && SAVED_KEYS.has(key); }
 
-function handleSave(chain = false, auto = false) {
+function handleSave(auto = false) {
   readUI();
   SC.miner = minerOf();          // saved with the miners it's built with
   const key = keyOf(SC.name);
@@ -414,10 +416,12 @@ function handleSave(chain = false, auto = false) {
       try { localStorage.setItem('last-factory', key); } catch {}
       baseline();
       if (res?.cut?.length || res?.moved?.length) applyCut(res);   // over what the sources have left; out of their storage
+      // what this leaves out of date downstream is re-solved, by itself
+      fetch('/api/resolve-chain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ after: key }) })
+        .then(r => r.json()).then(d => { if (d.todo?.length) watchChain(); }).catch(() => {});
       loadSaved();
       GRID_FOR = undefined;
       refreshOutputs().then(paintImpact);
-      if (chain === true) document.dispatchEvent(new CustomEvent('resolve-chain', { detail: { keys: [key] } }));   // not a click event
     })
     .catch(err => { SAVING = false; paintDirty(`Not saved: ${err.message}`); });
 }
@@ -525,7 +529,7 @@ onChain(st => {
   ['sv-chain-box', 'chain-side'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = html; });
   if (_chainWasRunning && !st.running) {
     loadSaved(); refreshOutputs();
-    if (LOADED_KEY && st.steps.some(x => x.key === LOADED_KEY)) openScenario(LOADED_KEY);
+    if (LOADED_KEY && st.steps.some(x => x.key === LOADED_KEY)) { readUI(); if (!isDirty()) openScenario(LOADED_KEY); }
   }
   _chainWasRunning = st.running;
 });
@@ -578,10 +582,13 @@ function autoSolve() {
     handleSolve('auto');
   }, 100);
 }
+// Auto on: no Solve button — it solves by itself; the line under it says how it stands
 function paintAuto() {
   const b = document.getElementById('bauto');
   b.classList.toggle('on', AUTO);
-  b.textContent = AUTO ? 'Auto ✓' : 'Auto';
+  b.textContent = AUTO ? 'Solves by itself ✓' : 'Solves by itself';
+  b.style.flex = AUTO ? '1' : '';
+  document.getElementById('bsolve').style.display = AUTO ? 'none' : '';
 }
 document.getElementById('bauto').addEventListener('click', () => {
   AUTO = !AUTO;
@@ -634,7 +641,8 @@ function paintDirty(why = '') {
   const d = isDirty(), b = document.getElementById('bsave');
   document.getElementById('btn-factories').classList.toggle('dirty', d && !SAVING);
   b.classList.toggle('warn', !!why);
-  b.textContent = why || (SAVING ? 'Saving…' : d ? (worthSaving() ? 'Saving in a moment…' : '') : LOADED_KEY ? '✓ Saved' : '');
+  const saved = why || (SAVING ? 'Saving…' : d ? (worthSaving() ? 'Saving in a moment…' : '') : LOADED_KEY ? '✓ Saved' : '');
+  b.textContent = [solving ? 'Solving…' : '', saved].filter(Boolean).join(' · ');
   b.title = why ? '' : 'Saved by itself after each change — Ctrl+S saves now';
 }
 function baseline() { TOUCHED = false; SNAP = snap(); paintDirty(); }
@@ -666,10 +674,8 @@ function paintImpact() {
   el.style.display = sh.length || grid ? '' : 'none';
   if (!sh.length && !grid) return;
   const who = [...new Set(sh.flatMap(s => s.takers))];
-  el.innerHTML = (sh.length ? `<div class="n-warn">This plan leaves ${who.join(', ')} short: ${sh.map(s => `${fmtN(s.short)} ${itemName(s.item)}`).join(', ')}/min</div>
-    <button class="bsm act" id="save-resolve" title="Re-solve this and every factory that takes from it, in order">↻ Re-solve ${who.length === 1 ? who[0] : `the ${who.length}`}</button>` : '')
-    + (grid ? `<div class="n-warn" title="All your saved factories' power, with this plan in place of its saved one (the Blackboard's Power tab)">⚡ ${grid}</div>` : '');
-  document.getElementById('save-resolve')?.addEventListener('click', () => handleSave(true));
+  el.innerHTML = (sh.length ? `<div class="n-warn" title="Saved, ${who.length === 1 ? 'it is' : 'they are'} re-solved by ${who.length === 1 ? 'itself' : 'themselves'} for what's left">This plan leaves ${who.join(', ')} short: ${sh.map(s => `${fmtN(s.short)} ${itemName(s.item)}`).join(', ')}/min — re-solved when saved</div>` : '')
+    + (grid ? `<div class="n-warn" title="All your saved factories' power, with this plan in place of its saved one (the Blackboard's map: Power grid)">⚡ ${grid}</div>` : '');
 }
 
 // Other factories written from elsewhere (shards and sloops shared out): the
@@ -743,7 +749,7 @@ function mayLeave(what) {
   readUI();
   if (!isDirty() || !worthSaving()) return true;
   clearTimeout(_saveT);
-  if (!nameTaken(keyOf(SC.name))) { handleSave(false, true); return true; }
+  if (!nameTaken(keyOf(SC.name))) { handleSave(true); return true; }
   return confirm(`"${SC.name}" can't be saved: another factory has that name.\n\n${what} anyway? Its changes will be lost.`);
 }
 window.addEventListener('beforeunload', e => {
@@ -784,7 +790,7 @@ function showSave(d) {
   if (!info || !d?.file) return;
   info.textContent = `${d.file}: ${d.nodes.length} nodes mined`;
   box.innerHTML = changesHTML(d);
-  wireChanges(box, () => fetch('/api/save-nodes').then(r => r.json()).then(showSave));
+  wireChanges(box, () => fetch('/api/save-nodes').then(r => r.json()).then(showSave), d);
 }
 document.getElementById('save-in').addEventListener('change', e => {
   const f = e.target.files[0];
@@ -794,6 +800,17 @@ document.getElementById('save-in').addEventListener('change', e => {
 });
 fetch('/api/save-nodes').then(r => r.json()).then(showSave).catch(() => {});
 document.addEventListener('resolve-chain-watch', () => watchChain());
+// A save read: if it mines nodes no factory has, offer them as factories
+document.addEventListener('save-read', () => fetch('/api/save-sites').then(r => r.json())
+  .then(d => { if (d.sites?.length) openSites(); }).catch(() => {}));
+// Factories made from the save: listed, solved; the first opens if nothing is
+document.addEventListener('factories-made', e => {
+  const keys = e.detail.keys || [];
+  flash(keys.length ? `${keys.length} factor${keys.length > 1 ? 'ies' : 'y'} made — solving them` : 'Nothing made');
+  loadSaved(); refreshOutputs(); watchChain();
+  readUI();
+  if (keys.length && (!LOADED_KEY || !isDirty()) && !worthSaving()) openScenario(keys[0]);
+});
 
 // ── DOM wiring ────────────────────────────────────────────────────────────────
 
@@ -829,6 +846,12 @@ document.getElementById('sh-spread')?.addEventListener('keydown', e => {
 document.getElementById('add-from').addEventListener('click', addFrom);
 document.getElementById('add-leftovers').addEventListener('click', addLeftovers);
 document.getElementById('btn-map-pick').addEventListener('click', () => pickOnMap());
+// the first-run steps, where the tree would grow
+document.getElementById('gs-map').addEventListener('click', () => pickOnMap());
+document.getElementById('gs-save-in').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) uploadSave(f).then(showSave).catch(err => flash(`Couldn't read it: ${err.message}`));
+});
 document.getElementById('btn-spread').addEventListener('click', () => {
   const n = parseInt(document.getElementById('sh-spread').value, 10) || 0;
   SC.extractor_shards = n;
@@ -936,7 +959,7 @@ Promise.all([fetchBoot()])
     setRecipes(recipes);
     buildItemDisplay(display);
     setUnlockedAlts(unlocked_alts || []);
-    ge.querySelector('p').textContent = 'Configure your factory and hit Solve';
+    ge.querySelector('p').textContent = 'No plan yet: set a goal and it solves by itself';
 
     initTree();
     initNav({
@@ -967,6 +990,7 @@ Promise.all([fetchBoot()])
         { label: 'Your factories', keys: 'Ctrl+O', run: openFactories },
         { label: 'Unlocks for every factory (machines, miner, hard drives, a save)', keys: 'Ctrl+U', run: openUnlocks },
         { label: 'Re-solve out of date', run: () => startChain() },
+        { label: 'Factories from your save', run: () => openSites() },
         { label: 'Back up now', run: () => { openFactories(); setTimeout(() => document.getElementById('bk-make')?.click(), 400); } },
         { label: 'Plan the network', run: () => { goBlackboard('factories'); setTimeout(() => document.getElementById('bb-plan')?.click(), 600); } },
         { label: 'Hide / show the left panel (what goes in)', keys: '[', run: toggleSidebar },

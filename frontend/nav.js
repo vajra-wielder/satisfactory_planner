@@ -15,7 +15,7 @@ import { ALL_ITEMS, itemName, fetchScenarios } from './state.js';
 
 // ── The Blackboard, loaded the first time it opens (blackboard.js) ──
 // Its tabs, in order — the systems you move between
-export const BB_TABS = [['factories', 'Between factories'], ['power', 'Power'], ['map', 'Map'], ['items', 'Items']];
+export const BB_TABS = [['factories', 'Between factories'], ['map', 'Map']];   // (Items: from the search box)
 let BB = null, BB_OPTS = null;
 const blackboard = () => BB || (BB = import('./blackboard.js').then(m => { m.initBlackboard(BB_OPTS); return m; }));
 export function initBlackboard(opts) { BB_OPTS = opts; }
@@ -100,7 +100,7 @@ function entries(q) {
                                         run: () => { if (blackboardOpen()) closeBlackboard(); API.openFactory(f.key); } }));
   API.actions.forEach(a => out.push({ group: 'Do', label: a.label, keys: a.keys || '', run: a.run }));
   if (q.length >= 2)
-    ALL_ITEMS.forEach(it => out.push({ group: 'Across factories', label: itemName(it), keys: '', run: () => { goBlackboard('items', it); showRing(1 + BB_TABS.findIndex(([t]) => t === 'items')); } }));
+    ALL_ITEMS.forEach(it => out.push({ group: 'Across factories', label: itemName(it), keys: '', run: () => goBlackboard('items', it) }));
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return out.filter(e => e.group !== 'Across factories');
   // a sum or belts: worked out, first; parts on the tree after the factories and actions

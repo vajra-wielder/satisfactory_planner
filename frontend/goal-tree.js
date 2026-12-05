@@ -174,7 +174,7 @@ export function showTree(on = true) {
   const el = $('gt');
   if (!el) return;
   el.classList.toggle('show', on);
-  $('btn-tree')?.classList.toggle('on', on);
+  document.querySelectorAll('#view-seg [data-v]').forEach(b => b.classList.toggle('on', (b.dataset.v === 'tree') === on));
   document.getElementById('graph').classList.toggle('tree-on', on);
   if (on) renderTree(true);
 }
@@ -592,8 +592,7 @@ export function initTree() {
   const box = $('gt');
   if (!box || box._wired) return;
   box._wired = true;
-  $('btn-tree')?.addEventListener('click', () => showTree(!treeShown()));
-  $('gt-close').addEventListener('click', () => showTree(false));
+  document.querySelectorAll('#view-seg [data-v]').forEach(b => b.addEventListener('click', () => showTree(b.dataset.v === 'tree')));
   $('gt-next').addEventListener('change', e => { NEXT = e.target.checked; renderTree(); });
   $('gt-fit').addEventListener('click', () => { fitNext = true; draw(); });
   box.addEventListener('wheel', e => {

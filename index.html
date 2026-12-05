@@ -99,7 +99,8 @@ html, body {
 .far { display: none; position: fixed; inset: 0; z-index: 1500; background: rgba(0,0,0,.55); }
 .far.show { display: flex; }
 #fac-drawer .far-box { width: min(380px, 92vw); height: 100%; border-right: 1px solid var(--b2); }
-#sp-full { align-items: center; justify-content: center; }
+#sp-full, #sites-modal { align-items: center; justify-content: center; }
+#sites-modal .far-box { border: 1px solid var(--b2); border-radius: var(--rlg); }
 #sp-full .far-box { max-width: 96vw; max-height: 90vh; border: 1px solid var(--b2); border-radius: var(--rlg); }
 #sp-full .far-body { overflow: auto; }
 .sp-d svg { cursor: zoom-in; }
@@ -278,6 +279,9 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .nrow-1 { display: grid; grid-template-columns: 1fr 116px 20px 20px; gap: 3px; align-items: center; }
 .nrow-1.nrow-from { grid-template-columns: 1fr 74px 20px; }
 .nrow-1.nrow-sto { grid-template-columns: 54px 1fr 64px 20px; }
+.site-row { display: grid; grid-template-columns: 20px 1fr; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--b); font-size: 12px; }
+.site-row input[type=text] { width: 100%; font-weight: 600; }
+.site-row .n-hint { margin: 2px 0 0; }
 .save-st { font-size: 11px; color: var(--t3); margin-top: 5px; min-height: 14px; cursor: pointer; text-align: center; }
 .bb-applied { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--ok, #34d399); font-size: 12px; }
 .bb-plan-net { margin-top: 10px; border-top: 1px solid var(--b); padding-top: 6px; }
@@ -404,7 +408,7 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .mp-legend .n-sent-t { display: flex; align-items: center; gap: 6px; }
 .mp-legend .n-sent-t .n-hint { font-weight: 400; text-transform: none; letter-spacing: 0; }
 .mp-all { margin-left: auto; padding: 0 6px; font-size: 10px; }
-#mp-save-forget { margin-top: 5px; }
+#mp-save-forget, #mp-save-make { white-space: nowrap; }
 #bb-map { display: flex; flex-direction: column; }
 .mp-map { flex: 1; position: relative; background: #0a0c10; cursor: grab; overflow: hidden; }
 .mp-map svg { display: block; position: absolute; left: 0; top: 0; }
@@ -730,12 +734,18 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .sp-bt { font: 600 11px var(--mono); fill: var(--t1); }
 .sp-n.split { fill: #e6a23c33; stroke: #e6a23c; } .sp-n.merge { fill: #4fb3a933; stroke: #4fb3a9; }
 .sp-nt { font: 700 10px var(--mono); fill: var(--t1); pointer-events: none; }
+#view-seg { position: absolute; top: 10px; left: 12px; z-index: 30; }
 .gt-bar { position: absolute; top: 10px; right: 12px; background: var(--bg); padding: 2px 4px; border-radius: 6px; display: flex; align-items: center; gap: 10px; z-index: 2; cursor: default; }
 .gt-more { color: var(--acc); cursor: pointer; }
 .gt-more:hover { text-decoration: underline; }
 .gt-nx { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--t2); cursor: pointer; }
 .gt-nx input { width: auto; margin: 0; }
-#gt-empty { position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%); max-width: 360px; text-align: center; font-size: 12.5px; line-height: 1.6; }
+#gt-empty { position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%); max-width: 380px; font-size: 12.5px; line-height: 1.6;
+  background: var(--p2); border: 1px solid var(--b); border-radius: 8px; padding: 14px 18px; }
+#gt-empty .fr-t { color: var(--t); font-weight: 600; margin-bottom: 6px; }
+#gt-empty .fr-steps { margin: 0 0 8px; padding-left: 18px; }
+#gt-empty .fr-steps li { margin: 4px 0; }
+#gt-empty .fr-or { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--b); padding-top: 8px; }
 #gt-pop { display: none; position: absolute; z-index: 5; width: 360px; max-height: calc(100% - 16px); overflow-y: auto; cursor: default;
   background: var(--p2); border: 1px solid var(--b2); border-radius: var(--rlg); box-shadow: 0 16px 48px rgba(0,0,0,.6); padding: 10px 12px; font-size: 12px; }
 .gp-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
@@ -845,6 +855,8 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .bb-bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: 11px; color: var(--t3);
   border-bottom: 1px solid var(--b); flex-wrap: wrap; }
 .bb-bar select { font-size: 11px; width: auto; padding: 2px 6px; }
+.pw-rows { margin-top: 4px; }
+.pw-rows .mp-lg b.bb-warn { color: var(--err); }
 .bb-bar input#bb-items-q { font-size: 12px; padding: 4px 8px; }
 #bb-board { position: relative; flex: 1; overflow: auto; user-select: none; background:
   radial-gradient(circle, var(--b) 1px, transparent 1px) 0 0 / 22px 22px; }
@@ -1059,10 +1071,6 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
           Goals <span class="sec-sum" id="sum-goals"></span><span class="chev" style="margin-left:auto">&#9660;</span>
         </div>
         <div class="secb">
-          <div class="n-tools">
-            <button class="bsm act" id="btn-tree" title="What your resources can become — click a part there to set its goals  (T)">🌳 Goal tree</button>
-            <span class="n-hint" style="margin:0">set goals on what your resources make</span>
-          </div>
           <div class="goals-list">
             <div id="kv-obj"></div><div id="kv-must"></div><div id="kv-min"></div><div id="kv-max"></div><div id="kv-sto"></div>
             <button class="arb" id="add-goal" title="A goal: the most of an item (max), exactly (=), at least (≥), at most (≤), or into storage — switch it on the row">+ Add goal</button>
@@ -1119,15 +1127,24 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
 
 <div id="graph">
   <canvas id="gc"></canvas>
+  <div class="seg" id="view-seg" title="The plan it solved, or the tree of what your resources can become — click a part there to set its goal  (T)">
+    <button type="button" data-v="plan">Plan</button><button type="button" data-v="tree">Tree</button></div>
   <div id="gt">
     <svg id="gt-e"></svg><div id="gt-c"></div>
     <div class="gt-bar">
       <span class="gt-count n-hint"></span>
       <label class="gt-nx" title="Faded: what you can't make yet — other resources, milestones not done. Click one for what it needs"><input type="checkbox" id="gt-next"/> What's next</label>
       <button class="gbt" id="gt-fit" title="Fit what you can make">&#x229F;</button>
-      <button class="bsm" id="gt-close" title="Back to the plan  (T or Esc)">✕ Plan</button>
     </div>
-    <div id="gt-empty" class="n-hint">Pick resources on the left (or on the map) — what they can become grows here, and you set goals on it.</div>
+    <div id="gt-empty" class="n-hint">
+      <div class="fr-t">A factory in three steps</div>
+      <ol class="fr-steps">
+        <li><button class="bsm act" id="gs-map">🗺 Pick the nodes it mines</button></li>
+        <li>Set a goal: click what it can make, as it grows here — or + Add goal on the left</li>
+        <li>It solves and saves by itself</li>
+      </ol>
+      <div class="fr-or">or <label class="bsm" id="gs-save" title="Read your .sav: its unlocks become the planner's, and each place you mine can become a factory">📂 Start from your save<input type="file" accept=".sav" hidden id="gs-save-in"/></label></div>
+    </div>
     <div id="gt-pop"></div>
   </div>
   <div class="ge" id="ge">
@@ -1136,7 +1153,7 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
       <path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>
       <line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/>
     </svg>
-    <p>Configure your factory and hit Solve</p>
+    <p>No plan yet: set a goal and it solves by itself</p>
     <p style="font-size:11px">White = inputs &middot; Green = outputs &middot; Red = errors &middot; Amber = surplus</p>
     <p style="font-size:11px">Click = focus &middot; Double-click = centre &middot; Scroll = zoom</p>
     <p style="font-size:11px">Click a band title to collapse it into one node</p>
@@ -1192,9 +1209,7 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
       <h3>Blackboard</h3>
       <div class="seg" id="bb-tabs">
         <button type="button" data-tab="factories" class="on">Between factories</button>
-        <button type="button" data-tab="power">Power</button>
         <button type="button" data-tab="map">Map</button>
-        <button type="button" data-tab="items">Items</button>
       </div>
       <button id="btn-close-bb" class="wmc" style="margin-left:auto">&times;</button>
     </div>
@@ -1209,10 +1224,10 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
         <div id="bb-net" style="display:none"></div>
       </div>
     </div>
-    <div id="bb-power" class="bb-pane" style="display:none"></div>
     <div id="bb-map" class="bb-pane" style="display:none"></div>
     <div id="bb-items" class="bb-pane" style="display:none">
-      <div class="bb-bar"><input type="text" id="bb-items-q" list="bb-items-list" placeholder="An item — e.g. Plastic" autocomplete="off" style="width:240px"/>
+      <div class="bb-bar"><button class="bsm" id="bb-items-back" title="Back to the factories">←</button>
+        <input type="text" id="bb-items-q" list="bb-items-list" placeholder="An item — e.g. Plastic" autocomplete="off" style="width:240px"/>
         <datalist id="bb-items-list"></datalist>
         <span>Who makes it, who takes it, what's stored and what's free · type a stored amount to change it</span></div>
       <div id="bb-items-out"></div>
@@ -1226,6 +1241,12 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
       <div style="display:flex;gap:6px;align-items:center"><button class="bsm" id="fac-new" title="Start a new factory (clears the planner)">+ New factory</button>
       <button class="wmc" data-far-close>&times;</button></div></div>
     <div class="far-body ts"><div id="savedlist"></div></div>
+  </div>
+</div>
+<div id="sites-modal" class="far" style="z-index:9500">
+  <div class="far-box" style="width:min(640px,94vw);max-height:84vh">
+    <div class="wmh"><h3>Factories from your save</h3><button class="wmc" data-far-close>&times;</button></div>
+    <div class="far-body" id="sites-b"></div>
   </div>
 </div>
 <div id="sp-full" class="far">

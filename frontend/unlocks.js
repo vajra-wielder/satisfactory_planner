@@ -885,9 +885,18 @@ const sname = k => (RECIPES[k]?.display || k.replace(/_/g, ' ')).replace(/^Alter
 const tier = t => t.replace('Mk', 'Mk.');
 
 /** POST the .sav; resolves to {file, nodes, unlocks, changes}. */
+// Read a save: what it mines marks the maps, and its unlocks become the
+// planner's at once (Undo puts yours back)
 export function uploadSave(file) {
   return fetch('/api/save-file', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': file.name }, body: file })
-    .then(r => r.json()).then(d => { if (d.error) throw new Error(d.error); document.dispatchEvent(new CustomEvent('save-read', { detail: d })); return d; });
+    .then(r => r.json()).then(d => {
+      if (d.error) throw new Error(d.error);
+      document.dispatchEvent(new CustomEvent('save-read', { detail: d }));
+      const c = d.changes || {};
+      const differs = d.unlocks && (c.miner || c.belt || c.machines?.add.length || c.machines?.drop.length || c.alts?.add.length
+        || c.alts?.drop.length || c.schematics?.add.length || c.schematics?.drop.length);
+      return differs ? applySaveUnlocks().then(a => ({ ...d, applied: a.before })) : d;
+    });
 }
 
 /** How the save's unlocks differ from the planner's, with the button that matches them. */
@@ -908,10 +917,23 @@ export function changesHTML(d) {
     if (c.schematics.drop.length) rows.push(`− ${n(c.schematics.drop)} <span class="n-hint">(not done in the save)</span>`);
   }
   if (!rows.length) return `<div class="sv-unl">Your unlocks match ${d.file || 'the save'}.</div>`;
+  if (d.applied) return `<div class="sv-unl"><div class="n-sent-t">Your unlocks now match ${d.file || 'the save'}</div>
+    ${rows.map(r => `<div>${r}</div>`).join('')}
+    <button class="bsm sv-unl-undo" title="Put your unlocks back as they were">↶ Undo</button></div>`;
   return `<div class="sv-unl"><div class="n-sent-t">${d.file || 'Your save'} has unlocked differently</div>
     ${rows.map(r => `<div>${r}</div>`).join('')}
     <button class="bsm act sv-unl-go">Use the save's unlocks</button>
     <span class="n-hint">Every factory's supply and plan follow; re-solve them after.</span></div>`;
+}
+/** Back to the unlocks from before the save's were applied. */
+function undoSaveUnlocks(before) {
+  const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+  return Promise.all([post('/api/progress', before.progress), post('/api/unlocked-alts', { unlocked: before.unlocked })]).then(() => {
+    Object.assign(PROGRESS, before.progress);
+    setUnlockedAlts(before.unlocked);
+    renderMachines(); updMachBadge();
+    document.dispatchEvent(new CustomEvent('progress-changed'));
+  });
 }
 
 /** Make the planner's shared unlocks match the save; re-render what shows them. */
@@ -927,6 +949,9 @@ export function applySaveUnlocks() {
 }
 
 // Wire a container holding changesHTML (re-rendered by `refresh` after applying)
-export function wireChanges(el, refresh) {
+export function wireChanges(el, refresh, d) {
   el.querySelector('.sv-unl-go')?.addEventListener('click', () => applySaveUnlocks().then(refresh));
+  el.querySelector('.sv-unl-undo')?.addEventListener('click', () => undoSaveUnlocks(d.applied).then(() => {
+    el.innerHTML = '<span class="mp-hint">Your unlocks are back as they were.</span>';
+  }));
 }

@@ -55,9 +55,17 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   tab, so you can plan which to take next. In your save (beside the
   resources) shows the ones no factory has yet — to rebuild factories planned
   before you used the map: picking nodes, "+ Add the N on screen" adds the
-  ones in view (zoom to one site), or drag a box — and to see what it has unlocked (alternates,
-  machines, miner and belt tiers) against the planner's; one click makes
-  them match
+  ones in view (zoom to one site), or drag a box. Its unlocks (alternates,
+  machines, miner and belt tiers, milestones) become the planner's at once —
+  ↶ Undo puts yours back
+- Factories from your save: the nodes it mines that no factory has, grouped
+  into sites by where they are; each machine built goes to the nearest site,
+  and a site's goals are what its machines make at the end of their lines
+  (byproducts aside). Reading a save offers them (also the search box, or 🏭
+  on the map): tick, rename, Make them — each a factory with its nodes
+  picked, solved straight after
+- First run: where the tree grows, three steps (pick nodes, a goal, it
+  solves) — or Start from your save
 - Picking nodes for a regional factory: drag a box round the region and every
   node shown inside it is picked (only the resources you've filtered to, when
   you have; none another factory mines); Shift+drag a box takes them out; a
@@ -186,10 +194,13 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 ### Layout — by how often you go there
 - Left: what goes in — resources, goals (one list: each row's kind is max,
   =, ≥, ≤ or store — switch it on the row), Limits (shards, sloops, power and
-  machine caps, solve modes; folded, its line says what's set), notes; Solve
-  at the bottom. `[` folds it away
+  machine caps, solve modes; folded, its line says what's set), notes. It
+  solves by itself after each change (a Solve button only with that off).
+  `[` folds it away
+- Plan ⇄ Tree, one switch over the middle (or T): the plan it solved, or what
+  your resources can become
 - It saves by itself, a moment after each change (Ctrl+S saves now), and
-  before another factory opens; the line under Solve says Saved. A new name
+  before another factory opens; the line at the bottom says Solving…, Saved. A new name
   renames it — its links follow (⧉ in Your factories copies one); another
   factory's name isn't saved over, it says so. History keeps one version per
   spell of work. It opens where you left off (/?new: a blank one)
@@ -249,10 +260,10 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   this factory's nodes, what each gives at your miner, and about how much
   more of your goal that is (its shadow price, up to where it stops helping).
   Add & solve takes one and solves again
-- If this plan leaves a factory that takes from it short, it says so under
-  Solve — who, of what, how much — with Re-solve them (this one, then every
-  factory that takes from it, in order); and if it puts the grid short (your
-  saved factories' power with this plan in its place)
+- If this plan leaves a factory that takes from it short, it says so — who,
+  of what, how much — and once saved, every factory it leaves out of date
+  downstream is re-solved by itself, in order; and if it puts the grid short
+  (your saved factories' power with this plan in its place)
 - Undo: Ctrl+Z steps back through this factory's edits (goals, resources,
   imports, storage, picks on the tree or the map, settings), Ctrl+Shift+Z or
   Ctrl+Y forward; opening another factory starts afresh. Solving isn't undone
@@ -322,11 +333,10 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   too, before any network plan — saying what most of it is and, when the
   factory it goes to turns it into something lighter, to do that step at the
   sending end instead (about how much less to carry)
-- Power: what each factory's machines and extractors draw and its generators
-  make, the power grid's geothermal, the grid's balance — on average and with
-  every geyser at its low (½×) and its high (1½×) — and which factories their
-  cap holds back.
-- Map: the network on the game map — each factory where its nodes are, each
+- Two tabs: Between factories and Map.
+- Map: the power grid at the top of its panel — made, used, spare or short
+  (and with every geyser at its low), each factory's net (hover: machines,
+  extractors, generators, cap). The network on the game map — each factory where its nodes are, each
   path as thick as what it carries, the way its vehicle would go: a truck or
   tractor keeps to gentle ground round hills and water, a train runs straight,
   turning only for a cliff or the map's edge, a drone flies an arc (read from
@@ -339,7 +349,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   back; its machines and storage stay). ⚡ Geothermal: click geysers to put a geothermal generator on
   them for the power grid (100 / 200 / 400 MW by purity), or add the ones your
   save has. Geysers belong to the grid, not to a factory.
-- Items: with nothing typed, everything stored or moved between factories;
+- Items (an item "across factories" in the search box): with nothing typed, everything stored or moved between factories;
   type an item — every factory that makes it, what it sends out, who takes
   it, what's stored, what's still free to import, and what's made and used up
   inside a factory. Change a stored amount there and that factory is saved
@@ -485,17 +495,19 @@ git clone https://github.com/vajra-wielder/satisfactory-planner.git
 cd satisfactory-planner
 ```
 
-### Install Dependencies
-
-```bash
-pip install -r requirements.txt     # ortools, PyYAML, pywebview (pywebview only for the desktop window)
-```
-
 ### Run
 
 ```bash
-python app.py          # native desktop window (on Windows, Planner.bat does this without a console)
-python server.py       # or in your browser, at http://127.0.0.1:5000
+./planner.sh           # macOS / Linux: sets itself up the first time, then opens it
+```
+
+On Windows: `python -m venv .venv`, `.venv\Scripts\pip install -r requirements.txt` once, then
+Planner.bat. By hand anywhere:
+
+```bash
+pip install -r requirements.txt     # ortools, PyYAML (and pywebview for the window, on Windows and macOS)
+python app.py          # a desktop window — or, without one, your browser opens
+python server.py       # or just the server, at http://127.0.0.1:5000
 ```
 
 ---

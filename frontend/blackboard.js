@@ -17,7 +17,7 @@
  */
 import { itemName, RECIPES, fetchFactoryOutputs, setStored, loadMap, mapNode, PURITY, MAX_SHARDS, MAPD } from './state.js';
 import { BB_TABS } from './nav.js';
-import { onChain, chainHTML } from './ui.js';
+import { onChain, chainHTML, openSites } from './ui.js';
 import { bandStripes, bandScale, itemColor as colorOf } from './geometry.js';
 import { uploadSave, changesHTML, wireChanges } from './unlocks.js';
 
@@ -144,6 +144,7 @@ export function initBlackboard({ onOpenFactory: open }) {
     b.addEventListener('click', () => showTab(b.dataset.tab)));
   $('bb-plan').addEventListener('click', planNetwork);
   $('bb-items-q').addEventListener('input', renderItems);
+  $('bb-items-back').addEventListener('click', () => showTab('factories'));
   window.addEventListener('resize', () => { if (isOpen()) drawRoutes(); });
 }
 
@@ -184,9 +185,8 @@ export function goBlackboard(tab, item) {
 function showTab(tab) {
   TAB = tab;
   document.querySelectorAll('#bb-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  BB_TABS.forEach(([t]) => { $('bb-' + t).style.display = t === tab ? '' : 'none'; });
+  document.querySelectorAll('#bb-box > .bb-pane').forEach(p => { p.style.display = p.id === 'bb-' + tab ? '' : 'none'; });
   if (tab === 'factories') drawRoutes();
-  if (tab === 'power') renderPower();
   if (tab === 'map') renderMapTab();
   if (tab === 'items') renderItems();
 }
@@ -630,50 +630,34 @@ function renderItems() {
 
 const GEO_MW = { impure: 100, normal: 200, pure: 400 };
 
-function renderPower() {
-  const el = $('bb-power');
-  if (!DATA) return;
-  loadMap().then(() => {
-    let made = 0, used = 0, geoFactories = 0;
-    const anyGeo = DATA.factories.some(f => (f.power?.geothermal || 0) > 0);   // geysers inside a factory (older saves)
-    const rows = DATA.factories.map(f => {
-      const p = f.power || {};
-      const draw = (p.machines || 0) + (p.extractors || 0), make = (p.generators || 0) + (p.geothermal || 0);
-      used += draw; made += make; geoFactories += p.geothermal || 0;
-      // the plan's own net against its cap (the cap counts machines and generators; geysers raise it)
-      const net = (p.machines || 0) - (p.generators || 0);
-      const capped = p.cap != null && p.solved && net >= 0.99 * (p.cap + (p.geothermal || 0)) - 1e-6;
-      const plan = v => (p.solved ? fmt(v || 0) : '—');   // machines and generators need a current plan
-      return `<tr><td><span class="bb-name" data-key="${f.key}" style="font-weight:400">${f.name}</span>${p.solved ? '' : ' <span class="bb-hint">(not solved)</span>'}</td>
-        <td class="num">${plan(p.machines)}</td><td class="num">${fmt(p.extractors || 0)}</td>
-        <td class="num">${plan(p.generators)}</td>${anyGeo ? `<td class="num">${fmt(p.geothermal || 0)}</td>` : ''}
-        <td class="num ${make - draw < -1e-6 ? 'bb-warn' : 'bb-ok'}">${make - draw >= 0 ? '+' : ''}${fmt(make - draw)}</td>
-        <td class="num">${p.cap == null ? '—' : fmt(p.cap)}</td>
-        <td>${capped ? '<span class="bb-warn" title="Its plan uses all its power cap: more power would let it make more">cap limits it</span>' : ''}</td></tr>`;
-    }).join('');
-    // The grid's own geothermal generators (placed on the Map tab)
-    const geys = (LAYOUT.geysers || []).map(mapNode).filter(Boolean);
-    const geo = geys.reduce((a, n) => a + (GEO_MW[n.p] || 0), 0);
-    const purity = ['pure', 'normal', 'impure'].map(p => [p, geys.filter(n => n.p === p).length]).filter(([, c]) => c)
-      .map(([p, c]) => `${c} ${p}`).join(', ');
-    made += geo;
-    const gridRow = `<tr class="pw-grid"><td>⚡ Power grid <span class="bb-hint">${geys.length ? `geothermal × ${geys.length} (${purity})` : 'no geothermal yet — place them on the Map tab'}</span></td>
-      <td class="num"></td><td class="num"></td><td class="num">${geys.length ? fmt(geo) : '—'}</td>${anyGeo ? '<td class="num"></td>' : ''}
-      <td class="num bb-ok">${geo ? '+' + fmt(geo) : ''}</td><td class="num"></td><td></td></tr>`;
-    const bal = made - used;
-    // every geyser at the low of its swing (½×) at once: the grid's worst moment
-    const low = bal - (geo + geoFactories) / 2;
-    el.innerHTML = `<div class="bb-kpi" style="margin-bottom:4px">Grid: <b>${fmt(made)} MW</b> made · <b>${fmt(used)} MW</b> used ·
-        <span class="${bal < 0 ? 'bb-warn' : 'bb-ok'}"><b>${bal >= 0 ? fmt(bal) + ' MW spare' : fmt(-bal) + ' MW short'}</b></span></div>
-      ${geo + geoFactories ? `<div class="bb-kpi" style="margin-bottom:10px">With every geyser at its low: <span class="${low < 0 ? 'bb-warn' : 'bb-ok'}"><b>${low >= 0 ? fmt(low) + ' MW spare' : fmt(-low) + ' MW short'}</b></span>
-        <span class="bb-hint">· at its high: ${fmt(bal + (geo + geoFactories) / 2)} MW spare</span></div>` : '<div style="height:6px"></div>'}
-      <table class="st-tab"><tr><th>Factory</th><th style="text-align:right">Machines</th><th style="text-align:right">Extractors</th>
-        <th style="text-align:right">Generators</th>${anyGeo ? '<th style="text-align:right">Geothermal</th>' : ''}<th style="text-align:right">Net MW</th><th style="text-align:right">Cap</th><th></th></tr>${rows}${gridRow}</table>
-      <p class="bb-hint" style="margin-top:10px">Machines and generators come from each factory's plan, extractors from its nodes.
-        Geothermal generators sit on geysers on the grid (Map tab → ⚡ Geothermal); a geyser swings between ½× and 1½× its average, so the
-        grid is shown at the average and with every geyser at its low. A factory's power cap is what the grid gives it.</p>`;
-    el.querySelectorAll('.bb-name[data-key]').forEach(t => t.addEventListener('click', () => onOpenFactory(t.dataset.key)));
-  });
+// The grid, at the top of the map's side panel: what's made and used, spare
+// or short (and with every geyser at its low), each factory's net — hover a
+// factory for its machines, extractors, generators and cap
+function renderPower(el) {
+  if (!DATA || !el) return;
+  let made = 0, used = 0, geoFactories = 0;
+  const rows = DATA.factories.map(f => {
+    const p = f.power || {};
+    const draw = (p.machines || 0) + (p.extractors || 0), make = (p.generators || 0) + (p.geothermal || 0);
+    used += draw; made += make; geoFactories += p.geothermal || 0;
+    const net = (p.machines || 0) - (p.generators || 0);
+    const capped = p.cap != null && p.solved && net >= 0.99 * (p.cap + (p.geothermal || 0)) - 1e-6;
+    const tip = [`Machines ${p.solved ? fmt(p.machines || 0) : '— (not solved)'} MW`, `Extractors ${fmt(p.extractors || 0)} MW`,
+      `Generators ${p.solved ? fmt(p.generators || 0) : '—'} MW`, ...(p.geothermal ? [`Geothermal ${fmt(p.geothermal)} MW`] : []),
+      `Cap ${p.cap == null ? 'none' : fmt(p.cap) + ' MW'}`, ...(capped ? ['Its plan uses all its cap: more power would let it make more'] : [])].join('\n');
+    if (!draw && !make) return '';
+    return `<div class="mp-lg" title="${tip}"><span class="bb-name" data-key="${f.key}" style="font-weight:400">${f.name}</span>${capped ? ' <span class="bb-warn">cap</span>' : ''}
+      <b class="${make - draw < -1e-6 ? 'bb-warn' : 'bb-ok'}">${make - draw >= 0 ? '+' : ''}${fmt(Math.round(make - draw))}</b></div>`;
+  }).join('');
+  const geo = (LAYOUT.geysers || []).map(mapNode).filter(Boolean).reduce((a, n) => a + (GEO_MW[n.p] || 0), 0);
+  made += geo;
+  const bal = made - used, low = bal - (geo + geoFactories) / 2;
+  el.innerHTML = `<div class="n-sent-t">Power grid</div>
+    <div class="bb-kpi">${fmt(Math.round(made))} MW made · ${fmt(Math.round(used))} used ·
+      <span class="${bal < 0 ? 'bb-warn' : 'bb-ok'}"><b>${bal >= 0 ? fmt(Math.round(bal)) + ' spare' : fmt(Math.round(-bal)) + ' short'}</b></span></div>
+    ${geo + geoFactories ? `<div class="n-hint">Every geyser at its low: <span class="${low < 0 ? 'bb-warn' : 'bb-ok'}">${low >= 0 ? fmt(Math.round(low)) + ' MW spare' : fmt(Math.round(-low)) + ' MW short'}</span></div>` : ''}
+    <div class="pw-rows">${rows}${geo ? `<div class="mp-lg">⚡ Geothermal on the grid<b class="bb-ok">+${fmt(geo)}</b></div>` : ''}</div>`;
+  el.querySelectorAll('.bb-name[data-key]').forEach(t => t.addEventListener('click', () => onOpenFactory(t.dataset.key)));
 }
 
 // ══════════════════════════════════════════════════════════
@@ -696,6 +680,7 @@ function renderMapTab() {
     grid: LAYOUT.geysers || [],
     network: mapNetwork(),
     onGrid: ids => { LAYOUT.geysers = ids; saveNow(); },
+    onPower: renderPower,
   }));
 }
 
@@ -1499,7 +1484,7 @@ function tools(el, redraw) {
       document.querySelectorAll('.mp-filters').forEach(f => f._chips?.());
       const u = el.querySelector('.mp-unl');
       u.innerHTML = changesHTML(d);
-      wireChanges(u, () => { u.innerHTML = '<span class="mp-hint">Unlocks now match the save.</span>'; });
+      wireChanges(u, () => { u.innerHTML = '<span class="mp-hint">Unlocks now match the save.</span>'; }, d);
       redraw();
     }).catch(e => { el.querySelector('.mp-save-info').textContent = `Couldn't read it: ${e.message}`; });
   });
@@ -1715,7 +1700,7 @@ function renderList() {
 /** el: the container. owners: {node id: factory key}; factories: [{key, name}];
  *  pins: [{x, y, count, factory}]; grid: geyser ids with the grid's geothermal
  *  generators; onGrid(ids) when they change; onOpen(key). */
-export function mountMapView(el, { owners, factories, pins, grid = [], spare = [], network = null, onGrid = () => {}, onOpen }) {
+export function mountMapView(el, { owners, factories, pins, grid = [], spare = [], network = null, onGrid = () => {}, onOpen, onPower = null }) {
   return loadMap().then(() => {
     waitForPicture();
     const color = {};
@@ -1753,14 +1738,15 @@ export function mountMapView(el, { owners, factories, pins, grid = [], spare = [
       // geysers your save already has generators on, not yet on the grid
       const saved = MAPD.all.filter(n => n.r === 'Geyser' && MAPD.save.has(n.id) && !M.grid.has(n.id) && !owners[n.id]).map(n => n.id);
       lg.innerHTML = `
-        <div class="n-sent-t">Resources <span class="n-hint">free nodes: pure · normal · impure</span>
+        <div class="mp-power"></div>
+        <div class="n-sent-t" style="margin-top:10px">Resources <span class="n-hint">free nodes: pure · normal · impure</span>
           <button class="bsm mp-all ${allOn ? 'act' : ''}" data-r="*" title="Every resource">All</button></div>
         ${Object.keys(COLORS).map(r => { const f = free[r] || { pure: 0, normal: 0, impure: 0 };
           return `<button class="mp-lg mp-res ${on(r) ? 'on' : ''}" data-r="${r}" title="Show only ${resName(r)} — Shift or Ctrl: add it to what's shown">
             <i style="background:${COLORS[r]};border:none"></i>${resName(r)}<b>P ${f.pure} · N ${f.normal} · I ${f.impure}</b></button>`; }).join('')}
         <button class="mp-lg mp-res ${M.only === 'spare' ? 'on' : ''}" data-only="spare" ${nSpare ? '' : 'disabled'}
           title="Every node a factory has that its plan leaves some of unused"><i class="ring sp"></i>Leftover<b>${nSpare}</b></button>
-        <div class="n-sent-t" style="margin-top:10px">Power grid</div>
+        <div class="n-sent-t" style="margin-top:10px">Geothermal</div>
         ${M.grid.size ? `<div class="mp-lg"><i class="geo"></i>Geothermal × ${M.grid.size}<b>${fmtM(mw)} MW</b></div>
           <p class="n-hint">On average — a geyser swings between ½× and 1½×: ${fmtM(mw / 2)}–${fmtM(mw * 1.5)} MW.</p>`
           : '<p class="n-hint">No geothermal generators yet — ⚡ Geothermal, then click geysers.</p>'}
@@ -1776,8 +1762,10 @@ export function mountMapView(el, { owners, factories, pins, grid = [], spare = [
         <div class="n-sent-t" style="margin-top:10px">In your save, not in a factory</div>
         ${saveIds.length ? `<button class="mp-lg mp-res ${M.only === 'save' ? 'on' : ''}" data-only="save" title="Show just these: every node your save mines that no factory here has"><i class="ring sv"></i>On the map<b>${saveIds.length}</b></button>
           ${Object.entries(inSave).map(([r, c]) => `<div class="mp-lg sub"><i class="sv"></i>${resName(r)}<b>${c}</b></div>`).join('')}
-          <button class="bsm" id="mp-save-forget" title="Unmark these ${saveIds.length} — the nodes your save mines that no factory here has (Load save again to bring them back)">✕ Forget these ${saveIds.length}</button>`
+          <div style="display:flex;gap:6px;margin-top:5px"><button class="bsm act" id="mp-save-make" title="A factory for each site: its nodes picked, its goals from the machines built there">🏭 Make factories</button>
+          <button class="bsm" id="mp-save-forget" title="Unmark these ${saveIds.length} — the nodes your save mines that no factory here has (Load save again to bring them back)">✕ Forget these</button></div>`
           : `<p class="n-hint">${MAPD.saveInfo ? 'None' : 'Load a save to see what you already mine.'}</p>`}`;
+      onPower?.(lg.querySelector('.mp-power'));
       el.querySelectorAll('.mp-legend .bb-name').forEach(t => t.addEventListener('click', () => onOpen(t.dataset.key)));
       // the resources: click one for just it, Shift or Ctrl to add it; All; or a view of its own
       lg.querySelectorAll('[data-r], [data-only]').forEach(b => b.addEventListener('click', ev => {
@@ -1793,6 +1781,7 @@ export function mountMapView(el, { owners, factories, pins, grid = [], spare = [
         redraw();
         if (only && M.only) M.map.fitTo(MAPD.all.filter(n => M.shows(n)).map(n => [n.x, n.y]), 400);
       }));
+      lg.querySelector('#mp-save-make')?.addEventListener('click', openSites);
       lg.querySelector('#mp-save-forget')?.addEventListener('click', () => {
         if (!confirm(`Unmark the ${saveIds.length} nodes your save mines that no factory here has? Load the save again to bring them back.`)) return;
         fetch('/api/save-nodes', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: saveIds }) })

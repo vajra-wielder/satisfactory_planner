@@ -3,5 +3,5 @@
 
 ortools>=9.8
 PyYAML>=6.0
-pywebview>=4.4     # optional — only needed for the native desktop window
-                   # omit or comment out if you prefer to use a browser
+# the native desktop window (Windows, macOS); elsewhere the planner opens in your browser
+pywebview>=4.4; sys_platform == "win32" or sys_platform == "darwin"

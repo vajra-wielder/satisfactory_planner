@@ -359,7 +359,7 @@ export function renderSaved(saved, onLoad, onDelete, onRestore, onCopy) {
     if (!msg || !(g.made > 0)) return;   // no power in the planner yet: nothing to balance
     gridBox.className = 'sv-grid';
     gridBox.innerHTML = `⚡ ${msg[0].toUpperCase() + msg.slice(1)}.${g.rose.length ? ` Drawing more than before: ${
-      g.rose.map(r => `${r.name} +${f(r.now - r.was)} MW`).join(', ')}.` : ''} <span class="n-hint">See the Blackboard's Power tab.</span>`;
+      g.rose.map(r => `${r.name} +${f(r.now - r.was)} MW`).join(', ')}.` : ''} <span class="n-hint">See the Blackboard's map: Power grid.</span>`;
     g.rose.forEach(r => {
       const name = rowsBy[r.key]?.querySelector('div > div > div');
       if (name) name.insertAdjacentHTML('beforeend', ` <span class="sv-alert" title="Its machines draw ${f(r.was)} → ${f(r.now)} MW since its plan before, and the grid is short">⚡ +${f(r.now - r.was)} MW</span>`);
@@ -1204,6 +1204,44 @@ function whatIf(el) {
         document.dispatchEvent(new Event('goals-changed'));
       }
       document.getElementById('bsolve')?.click();
+    });
+  });
+}
+
+
+// ── Factories from your save ─────────────────────────────
+// The nodes your save mines that no factory has, as sites: each a factory to
+// make — its nodes picked, its goals what its machines make at the end of
+// their lines. Tick, rename, make; they're solved after.
+export function openSites() {
+  const box = document.getElementById('sites-b');
+  document.querySelectorAll('.far.show').forEach(f => f.classList.remove('show'));
+  document.getElementById('sites-modal').classList.add('show');
+  box.innerHTML = '<p class="n-hint">Reading your save…</p>';
+  fetch('/api/save-sites').then(r => r.json()).then(d => {
+    const sites = d.sites || [];
+    if (!sites.length) {
+      box.innerHTML = `<p class="n-hint">${d.file ? `Every node ${d.file} mines is in a factory already.` : 'Load a save first (the map\'s 📂 Load save, or Unlocks).'}</p>`;
+      return;
+    }
+    const nm = it => it.replace(/_/g, ' ');
+    box.innerHTML = `<p class="n-hint">${sites.length} site${sites.length > 1 ? 's' : ''} in ${d.file || 'your save'}: the nodes it mines that no factory has, grouped by where they are.
+        Goals are what the machines built there make at the end of their lines — change them after.</p>
+      ${sites.map((x, i) => `<label class="site-row"><input type="checkbox" data-i="${i}" ${x.machines || x.nodes > 1 ? 'checked' : ''}/>
+        <span><input type="text" data-name="${i}" value="${x.name.replace(/"/g, '&quot;')}"/>
+          <div class="n-hint">${Object.entries(x.resources).map(([r, n]) => `${n} ${nm(r)}`).join(' · ')} · ${x.machines} machine${x.machines === 1 ? '' : 's'}
+            — ${Object.keys(x.goals).length ? `goal: ${Object.keys(x.goals).map(nm).join(', ')}` : 'no goal yet (set it on the tree)'}</div></span></label>`).join('')}
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px"><button class="bsm act" id="sites-go">🏭 Make them</button><span class="n-hint" id="sites-st"></span></div>`;
+    document.getElementById('sites-go').addEventListener('click', () => {
+      const pick = [...box.querySelectorAll('[data-i]')].filter(c => c.checked).map(c => +c.dataset.i);
+      if (!pick.length) return;
+      document.getElementById('sites-st').textContent = 'Making them…';
+      const names = Object.fromEntries(pick.map(i => [sites[i].key, box.querySelector(`[data-name="${i}"]`).value.trim()]));
+      fetch('/api/save-sites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: Object.keys(names), names }) })
+        .then(r => r.json()).then(res => {
+          document.getElementById('sites-modal').classList.remove('show');
+          document.dispatchEvent(new CustomEvent('factories-made', { detail: { keys: res.made || [] } }));
+        });
     });
   });
 }

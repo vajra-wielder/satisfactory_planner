@@ -11,7 +11,7 @@ Can also be run directly for browser-only use:
     python server.py 5001   # custom port
 """
 
-import gzip, json, os, re, shutil, sys, tempfile, threading, time
+import gzip, json, math, os, re, shutil, sys, tempfile, threading, time
 from http.server import HTTPServer, BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -1007,6 +1007,17 @@ def _chain_order(files, keys=None) -> list:
         todo.discard(ready[0])
     return order
 
+def _stale_after(key: str) -> list:
+    """The factories downstream of key (what takes from it, and on) without a
+    current plan — what a change to key leaves out of date."""
+    files = _scenario_files()
+    down = [k for k in _chain_order(files, [key]) if k != key]
+    if not down:
+        return []
+    claims = _claims(files)
+    data = dict(files)
+    return [k for k in down if _factory_plan(k, False, claims, data[k])[1] is None]
+
 def _chain_run(order) -> None:
     for key in order:
         step = {"key": key, "status": "solving"}
@@ -1386,6 +1397,94 @@ def _save_nodes() -> dict:
         return json.loads(SAVE_NODES_PATH.read_text(encoding="utf-8"))
     except Exception:
         return {"nodes": []}
+
+def keyOf(name: str) -> str:
+    """A factory's key from its name — the same as the page's (state.js keyOf)."""
+    return re.sub(r"[^a-z0-9_-]", "", "_".join((name or "").split()).lower()) or "factory"
+
+# ── Factories from a save ─────────────────────────────────────────────────────
+# The nodes a save mines that no factory here has, grouped into sites (each
+# within _SITE_GAP of another of its nodes); each machine built goes to the
+# nearest site (within _SITE_REACH of one of its nodes). A site's goals are
+# what its machines make that none of them uses — the ends of its lines.
+_SITE_GAP, _SITE_REACH = 350.0, 1000.0
+
+def _save_sites() -> list:
+    sv = _save_nodes()
+    known = supply.map_nodes()
+    owned = {i for _, d in _scenario_files() for n in d.get("resource_nodes") or [] for i in n.get("nodes") or []}
+    ids = [i for i in sv.get("nodes") or [] if i in known and i not in owned and known[i]["r"] not in ("Geyser",)
+           and (known[i]["r"] != "Water" or known[i].get("w"))]
+    # single-linkage groups
+    group = {i: i for i in ids}
+    def root(i):
+        while group[i] != i:
+            group[i] = group[group[i]]
+            i = group[i]
+        return i
+    for a_i, a in enumerate(ids):
+        for b in ids[a_i + 1:]:
+            if math.hypot(known[a]["x"] - known[b]["x"], known[a]["y"] - known[b]["y"]) <= _SITE_GAP:
+                group[root(a)] = root(b)
+    sites: dict = {}
+    for i in ids:
+        sites.setdefault(root(i), []).append(i)
+    sites = sorted(sites.values(), key=lambda g: (-len(g), min(g)))
+    # each machine to the nearest site
+    made = [{} for _ in sites]
+    main = [set() for _ in sites]     # what a recipe is for (its first output), not its byproducts
+    count = [0 for _ in sites]
+    for m in sv.get("machines") or []:
+        if len(m) < 4 or not m[1]:
+            continue
+        best, bd = None, _SITE_REACH
+        for k, g in enumerate(sites):
+            d = min(math.hypot(known[i]["x"] - m[2], known[i]["y"] - m[3]) for i in g)
+            if d <= bd:
+                best, bd = k, d
+        r = ALL_RECIPES.get(m[1])
+        if best is None or r is None:
+            continue
+        count[best] += 1
+        main[best].add(next(iter(r.outputs), None))
+        for it, q in r.outputs.items():
+            made[best].setdefault(it, [0.0, 0.0])[0] += q
+        for it, q in r.inputs.items():
+            made[best].setdefault(it, [0.0, 0.0])[1] += q
+    out, names, have = [], set(), {k for k, _ in _scenario_files()}
+    for k, g in enumerate(sites):
+        ends = sorted(((it, io[0]) for it, io in made[k].items()
+                       if io[0] > 0 and io[1] == 0 and it in main[k] and it not in network.NODE), key=lambda x: -x[1])
+        if not ends and made[k]:   # every product used on site: the one most left over
+            left = sorted(((it, io[0] - io[1]) for it, io in made[k].items()
+                           if io[0] - io[1] > 1e-6 and it in main[k] and it not in network.NODE), key=lambda x: -x[1])
+            ends = left[:1]
+        res: dict = {}
+        rows: dict = {}
+        wells: dict = {}
+        for i in g:
+            n = known[i]
+            res[n["r"]] = res.get(n["r"], 0) + 1
+            if n.get("w"):
+                wells.setdefault((n["r"], n["w"]), []).append(i)
+            else:
+                ex = "Oil_Extractor" if n["r"] == "Crude_Oil" else "Miner"
+                rows.setdefault((n["r"], ex), []).append(i)
+        nodes = [{"resource": r, "extractor": ex, "nodes": sorted(v), "node_shards": {i: 0 for i in sorted(v)}}
+                 for (r, ex), v in sorted(rows.items())]
+        nodes += [{"resource": r, "extractor": "Resource_Well", "nodes": sorted(v)} for (r, _w), v in sorted(wells.items())]
+        top = ends[0][0] if ends else max(res, key=res.get)
+        base = f"{json.loads(_ITEM_DISPLAY_BYTES).get(top, top.replace('_', ' '))} site"
+        name, n2 = base, 2
+        while name in names or keyOf(name) in have:
+            name, n2 = f"{base} {n2}", n2 + 1
+        names.add(name)
+        out.append({"key": keyOf(name), "name": name, "nodes": len(g), "resources": res, "machines": count[k],
+                    "goals": {it: 1 for it, _ in ends[:3]},
+                    "at": [round(sum(known[i]["x"] for i in g) / len(g)), round(sum(known[i]["y"] for i in g) / len(g))],
+                    "scenario": {"name": name, "resource_nodes": nodes, "objective": {it: 1 for it, _ in ends[:3]},
+                                 "description": f"From {sv.get('file') or 'your save'}: {len(g)} nodes, {count[k]} machines"}})
+    return out
 
 def _unlock_changes(u) -> dict:
     """How a save's unlocks differ from the planner's: {alts: {add, drop},
@@ -1965,6 +2064,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"versions": _history(key)})
             return
 
+        if path == "/api/save-sites":
+            # the factories a save's mined nodes make, proposed (not saved yet)
+            self._json(200, {"file": _save_nodes().get("file"),
+                             "sites": [{k: v for k, v in x.items() if k != "scenario"} for x in _save_sites()]})
+            return
+
         if path == "/api/save-nodes":
             sv = _save_nodes()      # the machines and storage stay here: /api/build-progress uses them
             self._json(200, {**{k: v for k, v in sv.items() if k not in ("machines", "stock")},
@@ -2114,6 +2219,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(keys, list):
                     raise _BadRequest("keys is a list of factory keys")
                 keys = [k for k in keys if isinstance(k, str) and _valid_key(k)]
+            after = b.get("after")
+            if isinstance(after, str) and _valid_key(after):
+                # saved by itself: re-solve what that leaves out of date downstream, if anything
+                keys = _stale_after(after)
+                if not keys:
+                    self._json(200, {"todo": []})
+                    return
             self._json(200, _chain_start(keys))
             return
 
@@ -2240,15 +2352,37 @@ class Handler(BaseHTTPRequestHandler):
                              "built": len(out["machines"]), "changes": _unlock_changes(out["unlocks"])})
             return
 
+        if path == "/api/save-sites":
+            # make the ones asked for (keys), then solve them
+            b = self._read_obj()
+            want = set(k for k in (b.get("keys") or []) if isinstance(k, str))
+            names = b.get("names") if isinstance(b.get("names"), dict) else {}
+            made = []
+            with _save_lock:
+                for x in _save_sites():
+                    if x["key"] not in want:
+                        continue
+                    name = str(names.get(x["key"]) or x["name"]).strip()[:120] or x["name"]   # as you named it
+                    key = keyOf(name)
+                    if not _valid_key(key) or (SCENARIOS_DIR / f"{key}.yaml").exists():
+                        continue
+                    data = _clean_scenario({**x["scenario"], "name": name})
+                    data["available_resources"] = supply.available(data)
+                    _write_yaml(SCENARIOS_DIR / f"{key}.yaml", data)
+                    made.append(key)
+            self._json(200, {"made": made, **(_chain_start(made) if made else {"todo": []})})
+            return
+
         if path == "/api/save-unlocks":
             # Make the planner's shared unlocks match the last save read
             u = _save_nodes().get("unlocks")
             if not u:
                 self._json(400, {"error": "No save with unlocks read yet"})
                 return
+            before = {"progress": _progress(), "unlocked": _load_unlocked_alts()}   # to undo it
             supply.save_progress({"machines": u["machines"], **{k: u[k] for k in ("miner", "belt", "pipe", "schematics") if u.get(k)}})
             _save_unlocked_alts(u["alts"])
-            self._json(200, {"progress": _progress(), "unlocked": _load_unlocked_alts()})
+            self._json(200, {"progress": _progress(), "unlocked": _load_unlocked_alts(), "before": before})
             return
 
         if path == "/api/map-image":

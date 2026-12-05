@@ -142,8 +142,10 @@ def main():
     try:
         import webview
     except ImportError:
-        print("pywebview not installed. Run: pip install pywebview")
-        print(f"Then open http://127.0.0.1:{port}/ in your browser.")
+        # no desktop window here: the planner in your browser instead
+        import webbrowser
+        print(f"The planner is at http://127.0.0.1:{port}/ (Ctrl+C stops it)")
+        webbrowser.open(f"http://127.0.0.1:{port}/")
         try:
             while True:
                 time.sleep(60)
