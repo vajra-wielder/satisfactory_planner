@@ -244,18 +244,20 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   Fewer in a block and the rest show as not placed: drop the line again for
   them. Auto-lay the rest places what isn't placed, in build order, starting a
   floor on top when one's full
-- Manifolds that fill in time: every machine takes a full stack of an input
-  before it passes any on, so a manifold fills from the front and the last
-  machine waits. Click a block: for each input, the belt it needs and how long
-  until every machine runs at 100% (simulated — a splitter gives each output an
-  equal share, a machine that's full takes only what it uses, and the rest
-  moves on). Set Fill within (seconds) and anything slower is flagged; the
-  inspector suggests the fewest groups, fed by an early split (1→2 and 1→3
-  splitters), that fill within it — Use N groups applies it, with a splitter
-  drawn at each group's start. When no grouping gets there it names the
-  machine count that splits exactly (2s and 3s: 12 at 83.33%) so all run at
-  once. Outputs: the collector's belt and how full it runs, how mergers share
-  it, and a byproduct that nothing here takes (sink it, or it backs up)
+- Manifolds that fill in your time: every machine takes a full stack of an
+  input before it passes any on, so a manifold fills from the front and the
+  last machine waits. Set Fill within (seconds) and every block splits itself
+  to make it: the fewest groups, each its own manifold, fed by an exact early
+  split — a balancer of 1→2 and 1→3 splitters, and for 5, 7, 10… groups the
+  spare outputs looped back through a merger so each group gets exactly its
+  share. A group per machine always fills at once, so the limit is always
+  met. The splitters are drawn at each group's start; click a block for the
+  split (groups, splitters, the loop and the belt it needs), each input's
+  time against what one manifold would take, and its outputs: the collector's
+  belt and how full it runs, how mergers share it, and a byproduct nothing
+  here takes (sink it, or it backs up). With no limit set a block is one
+  manifold (a belt each when one belt can't carry it). Up top: the slowest
+  time anywhere, and how many blocks split
 - Sushi or dedicated: when a block's solid inputs fit one belt together, it
   says so — tick Sushi belt in and they come on one belt, sorted at the block
   by a Programmable Splitter, each lane ending in a Smart Splitter's overflow
@@ -268,8 +270,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   over). To another floor a belt rises in a lift at a spot free on every floor
   it passes. Hover a belt or a lift: what, how much, from where to where, how
   many belts at your tier. Up top: floors, foundations, height, metres of
-  belt, lifts, crossings, the slowest manifold and how many are over your
-  limit. Saved with the factory, undoable; it never makes it solve again
+  belt, lifts, crossings and the fill time. Saved with the factory, undoable; it never makes it solve again
 - Built, from your save: reading a .sav also reads every machine in it (what
   it runs, where it stands) and what your storage containers and dimensional
   depot hold. Each machine counts toward the nearest saved factory (by its

@@ -15,11 +15,12 @@
  * machine takes one full stack into its input slot before items pass it by. So
  * the first machines get ½, ¼, … of the belt and fill up, and only then does
  * enough run on to the last: geometry.js simulates it, and says how long until
- * every machine runs at 100%. Over the limit you set, it suggests the fewest
- * groups — an early splitter (1→2, 1→3, …) feeding each its own manifold —
- * that fill within it; uneven groups still level out (the smaller backs up,
- * the splitter sends the rest on), equal ones fill soonest. A lane that takes
- * more than one belt is fed in groups, a belt each. On the way out, mergers
+ * every machine runs at 100%. Set a limit and each block splits itself: the
+ * fewest groups, each its own manifold, fed by an exact early split (a
+ * balancer of 1→2 and 1→3 splitters; for 5, 7, 10… groups the spare outputs
+ * loop back through a merger) that bring every machine to 100% within it. A
+ * group per machine always does, so the limit is always met. A lane that
+ * takes more than one belt is fed in groups, a belt each. On the way out, mergers
  * share a full belt equally between what's on it and what joins: below a full
  * belt nothing backs up; over, it needs another belt.
  *
@@ -37,13 +38,14 @@
  * re-solved for.
  */
 import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, mCol, MABBR } from './state.js';
-import { itemColor, manifoldTree, groupTree, simulateFill, groupsFor, evenSplit } from './geometry.js';
+import { itemColor, manifoldTree, groupTree, simulateFill, planGroups, groupSizes } from './geometry.js';
 import { carrier, ordered, rname } from './ui.js';
 
 const FOUND = 8, GAP = 1, BELT = 1, STEP = 1.5, PAD = 0.5, BELT_LAYER = 4;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = v => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : +v.toFixed(2)).toLocaleString();
+const sizesTxt = z => { const c = {}; z.forEach(x => { c[x] = (c[x] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[0] - a[0]).map(([x, k]) => `${k}×${x}`).join(' + '); };
 const secs = t => (!isFinite(t) ? 'over 4 h' : t < 90 ? `${Math.round(t)} s` : `${(t / 60).toFixed(t < 600 ? 1 : 0)} min`);
 
 let CUR = 0, SEL = null, K = 6;          // the floor shown, the block picked, px per metre
@@ -62,7 +64,6 @@ function changed() {
 const lines = () => ordered((RESULT?.flows || []).filter(f => f.machines_final > 0));
 const lineOf = key => lines().find(f => f.recipe_key === key);
 const placed = key => layout().blocks.filter(b => b.line === key).reduce((a, b) => a + b.count, 0);
-const groupSizes = (n, k) => { const g = Math.max(1, Math.min(k || 1, n)); return Array.from({ length: g }, (_, i) => Math.floor(n / g) + (i < n % g ? 1 : 0)); };
 
 // A block's shape, in floor metres as placed: its box, machines, lanes,
 // feeders and collectors, the stubs to each port, the early split's splitters,
@@ -84,7 +85,7 @@ export function shape(b) {
   };
   const rect = (x, y, rw, rh) => { const a = tf(x, y), c = tf(x + rw, y + rh); return [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.abs(c[0] - a[0]), Math.abs(c[1] - a[1])]; };
   const machines = [], lanes = [], stubs = [], splitters = [];
-  const sizes = groupSizes(n, b.groups), starts = sizes.map((_, i) => sizes.slice(0, i).reduce((a, x) => a + x, 0));
+  const sizes = split(b).sizes, starts = sizes.map((_, i) => sizes.slice(0, i).reduce((a, x) => a + x, 0));
   const rowLen = r => { const k = Math.min(cols, n - r * cols); return k * w + (k - 1) * GAP; };
   const colX = j => W - right + PAD + j * STEP;                      // output j's collector
   for (let r = 0; r < rows; r++) {
@@ -123,24 +124,39 @@ function autoCols(f, n) {
 
 // ── Manifolds ──
 // One input lane of a block: each machine's need, the belt's rate, how long it
-// takes to reach 100% as grouped now, the best grouping within the limit
+// takes to reach 100% as the block is split, and as one manifold
 const MEMO = new Map();
 const SIM = hold => ({ hold, dt: 1, max: 4 * 3600 });   // long manifolds take an hour or more
+const memo = (key, fn) => {
+  if (MEMO.has(key)) return MEMO.get(key);
+  if (MEMO.size > 600) MEMO.clear();
+  const v = fn(); MEMO.set(key, v); return v;
+};
+// How the block splits its feed: the fewest groups that fill every solid input
+// within the limit (none set: one manifold), never fewer than the belts it takes
+export function split(b) {
+  const f = lineOf(b.line), n = Math.max(1, b.count);
+  if (!f) return { k: 1, sizes: [n], t: 0, now: 0, bal: null };
+  const N = f.machines_final, limit = layout().fill_limit;
+  const ins = Object.keys(f.inputs || {}).filter(it => f.inputs[it] > 0);
+  const solids = ins.filter(it => !FLUIDS.has(it)).map(it => ({ per: f.inputs[it] / N, hold: STACKS[it] || 100 }));
+  const min = Math.max(1, ...ins.map(it => carrier(it, f.inputs[it] / N * n).n || 1));
+  const key = ['split', n, limit ?? '-', min, ...solids.map(x => `${x.per}:${x.hold}`)].join('|');
+  return memo(key, () => solids.length ? planGroups(n, solids, limit > 0 ? limit : null, min, { dt: 1, max: 4 * 3600 })
+    : { k: Math.min(n, min), sizes: groupSizes(n, min), t: 0, now: 0, bal: null });
+}
 export function manifold(b, item) {
   const f = lineOf(b.line);
   if (!f || !(f.inputs?.[item] > 0)) return null;
   const per = f.inputs[item] / f.machines_final, n = b.count, rate = per * n, cr = carrier(item, rate);
-  const limit = layout().fill_limit || 0, fluid = FLUIDS.has(item), hold = STACKS[item] || 100;
-  const key = [item, per, n, b.groups || 1, limit, hold].join('|');
-  if (MEMO.has(key)) return MEMO.get(key);
-  const needs = Array(n).fill(per), sizes = groupSizes(n, b.groups);
-  const tree = sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs);
-  const now = fluid ? null : simulateFill(tree, rate, SIM(hold));
-  const best = fluid || !limit || now.t <= limit ? null : groupsFor(needs, rate, limit, SIM(hold)).best;
-  const out = { item, per, n, rate, cr, hold, fluid, now, best, sizes };
-  if (MEMO.size > 400) MEMO.clear();
-  MEMO.set(key, out);
-  return out;
+  const fluid = FLUIDS.has(item), hold = STACKS[item] || 100, sp = split(b), sizes = sp.sizes;
+  return memo([item, per, n, sizes.join(','), hold].join('|'), () => {
+    const needs = Array(n).fill(per);
+    const now = fluid ? null : simulateFill(sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs), rate, SIM(hold));
+    let one;   // as one manifold: only the inspector asks, so worked out when it does
+    return { item, per, n, rate, cr, hold, fluid, now, sizes, bal: sp.bal,
+             get one() { return one ??= fluid || sizes.length === 1 ? now : simulateFill(manifoldTree(needs), rate, SIM(hold)); } };
+  });
 }
 
 // ── Routing ──
@@ -189,7 +205,7 @@ function legs() {
 const GRIDS = new Map();
 function grid(L, sh, floor) {
   const fl = L.floors[floor], W = Math.max(1, Math.ceil(fl.w * FOUND)), D = Math.max(1, Math.ceil(fl.d * FOUND));
-  const key = `${floor}|${W}|${D}|${[...sh].filter(([b]) => b.floor === floor).map(([b]) => `${b.id}:${b.x},${b.y},${b.rot},${b.count},${b.cols},${b.groups}`).join(';')}`;
+  const key = `${floor}|${W}|${D}|${[...sh].filter(([b]) => b.floor === floor).map(([b]) => `${b.id}:${b.x},${b.y},${b.rot},${b.count},${b.cols},${split(b).sizes.length}`).join(';')}`;
   if (GRIDS.has(key)) return GRIDS.get(key);
   const c = new Float32Array(W * D).fill(1);
   const mark = (r, v) => {
@@ -390,7 +406,7 @@ export function openFloors() {
         <div class="fl-work">
           <div class="fl-bar"><div class="seg" id="fl-tabs"></div><button class="bsm" id="fl-add" title="Another floor on top">+ Floor</button>
             <span class="fl-size">Size <input type="number" id="fl-w" min="1" step="1"/> × <input type="number" id="fl-d" min="1" step="1"/> foundations</span>
-            <span class="fl-size" title="How long a manifold may take to bring every machine to 100% from empty (each machine takes a full stack into its input slot before items pass it by). Over it, the block says how to split its feed">Fill within <input type="number" id="fl-lim" min="0" step="5" placeholder="any"/> s</span>
+            <span class="fl-size" title="How long a manifold may take to bring every machine to 100% from empty (each machine takes a full stack into its input slot before items pass it by). Each block splits its feed by itself to make it">Fill within <input type="number" id="fl-lim" min="0" step="5" placeholder="any"/> s</span>
             <button class="bsm" id="fl-auto" title="Place what isn't placed yet: line by line, row after row, a floor after another">Auto-lay the rest</button>
             <button class="bsm" id="fl-clear" title="Take everything off every floor">Clear</button></div>
           <div class="fl-view" id="fl-view"><svg id="fl-svg"></svg><div class="mp-tip" id="fl-tip"></div></div>
@@ -442,7 +458,7 @@ function draw() {
     const c = mCol(s.f.machine), bad = P.bad.has(b), N = s.f.machines_final;
     const mainOut = s.outs[0], perOut = mainOut ? s.f.outputs[mainOut] / N : 0;
     const fills = s.ins.filter(it => !FLUIDS.has(it)).map(it => manifold(b, it)).filter(Boolean);
-    const slow = fills.reduce((a, x) => Math.max(a, x.now?.t || 0), 0), over = L.fill_limit && slow > L.fill_limit;
+    const slow = fills.reduce((a, x) => Math.max(a, x.now?.t || 0), 0);
     const ic = it => itemColor(it, FLUIDS.has(it));
     g += `<g class="fl-b ${bad ? 'bad' : ''} ${SEL === b ? 'sel' : ''}" data-b="${bi}">
       <rect class="fl-bb" x="${X(s.box[0])}" y="${Y(s.box[1])}" width="${s.box[2] * K}" height="${s.box[3] * K}"/>
@@ -450,9 +466,9 @@ function draw() {
       ${s.stubs.map(t => `<line class="fl-stub" x1="${X(t.a[0])}" y1="${Y(t.a[1])}" x2="${X(t.b[0])}" y2="${Y(t.b[1])}" style="stroke:${ic(t.item)}"/>`).join('')}
       ${s.machines.map(mc => `<rect x="${X(mc.r[0])}" y="${Y(mc.r[1])}" width="${mc.r[2] * K}" height="${mc.r[3] * K}" rx="2" style="fill:${c}33;stroke:${c}"/>${
         mc.r[2] * K > 30 && mc.r[3] * K > 16 ? `<text class="fl-mr" x="${X(mc.r[0] + mc.r[2] / 2)}" y="${Y(mc.r[1] + mc.r[3] / 2) + 3}" text-anchor="middle">${num(perOut)}/m</text>` : ''}`).join('')}
-      ${s.splitters.map(sp => `<rect class="fl-split" x="${X(sp.at[0]) - 4}" y="${Y(sp.at[1]) - 4}" width="8" height="8" transform="rotate(45 ${X(sp.at[0])} ${Y(sp.at[1])})"><title>Where a group starts: fed from the early split</title></rect>`).join('')}
+      ${s.splitters.map(sp => `<rect class="fl-split" x="${X(sp.at[0]) - 4}" y="${Y(sp.at[1]) - 4}" width="8" height="8" transform="rotate(45 ${X(sp.at[0])} ${Y(sp.at[1])})"><title>Where a group starts: fed from the early split (a balancer)</title></rect>`).join('')}
       <text class="fl-bt" x="${X(s.box[0]) + 4}" y="${Y(s.box[1]) - 4}">${esc(rname(s.f))} · ${b.count} × ${esc(MABBR[s.f.machine] || s.f.machine)}${
-        s.sizes.length > 1 ? ` · ${s.sizes.join('+')}` : ''}${b.sushi ? ' · sushi in' : ''}${fills.length ? ` · fills ${secs(slow)}` : ''}${over ? ' ⚠' : ''}</text></g>`;
+        s.sizes.length > 1 ? ` · split ${sizesTxt(s.sizes)}` : ''}${b.sushi ? ' · sushi in' : ''}${fills.length ? ` · fills ${secs(slow)}` : ''}</text></g>`;
   });
   // belts: shared runs, as wide as how many belts they take; mergers and splitters where they join and part
   F.ends.forEach(e => { g += `<line class="fl-end" x1="${X(e.pts[0][0])}" y1="${Y(e.pts[0][1])}" x2="${X(e.pts[1][0])}" y2="${Y(e.pts[1][1])}" style="stroke:${col(e.key, e.item)}"/>`; });
@@ -481,11 +497,10 @@ function draw() {
   const missing = lines().reduce((a, f) => a + Math.max(0, f.machines_final - placed(f.recipe_key)), 0);
   const metres = P.floors.reduce((a, x) => a + x.metres, 0), crossings = P.floors.reduce((a, x) => a + x.crossings.length, 0);
   const slow = L.blocks.filter(b => lineOf(b.line)).flatMap(b => shape(b).ins.filter(it => !FLUIDS.has(it)).map(it => manifold(b, it)?.now?.t || 0));
-  const slowest = Math.max(0, ...slow), late = L.fill_limit ? slow.filter(t => t > L.fill_limit).length : 0;
+  const slowest = Math.max(0, ...slow), splits = L.blocks.filter(b => lineOf(b.line) && split(b).sizes.length > 1).length;
   $('fl-sum').innerHTML = `— ${L.floors.length} floor${L.floors.length > 1 ? 's' : ''}, ${L.floors.reduce((a, f) => a + f.w * f.d, 0)} foundations,
     about ${Math.round(Math.max(0, H))} m tall · ${Math.round(metres)} m of belt, ${P.lifts.length} lift${P.lifts.length === 1 ? '' : 's'}
-    ${crossings ? `· ${crossings} crossing${crossings > 1 ? 's' : ''}` : ''}${slow.length ? ` · the slowest manifold fills in ${secs(slowest)}` : ''}
-    ${late ? `· <span class="n-warn">${late} over ${L.fill_limit} s</span>` : ''}
+    ${crossings ? `· ${crossings} crossing${crossings > 1 ? 's' : ''}` : ''}${slow.length ? ` · every machine at 100% within ${secs(slowest)}` : ''}${splits ? ` (${splits} block${splits > 1 ? 's' : ''} split early to make it)` : ''}
     ${missing ? `· <span class="n-warn">${missing} machine${missing > 1 ? 's' : ''} not placed</span>` : ''}${P.bad.size ? ` · <span class="n-warn">${P.bad.size} block${P.bad.size > 1 ? 's' : ''} off the floor or overlapping</span>` : ''}`;
   inspector();
 }
@@ -505,32 +520,20 @@ function inspector() {
   const clock = f.layout?.length ? f.layout.map(g => `${g.count} × ${num(g.clock_pct)}%`).join(' + ') : `${num(f.clock_pct ?? 100)}%`;
   const rateRows = (o, dir) => Object.entries(o || {}).map(([it, r]) => `<div class="fl-rate"><i class="bs-c" style="background:${itemColor(it, FLUIDS.has(it))}"></i>${dir} ${esc(itemName(it))}
     <b>${num(r / N)}</b>/min each · <b>${num(r / N * n)}</b> here</div>`).join('');
-  // each input's manifold
-  const lim = L.fill_limit;
+  // how the block splits its feed (by itself, to fill within the limit), then each input's manifold
+  const lim = L.fill_limit, sp = split(SEL), bal = sp.bal, k = sp.sizes.length;
+  const splitHTML = k > 1 && bal ? `<div class="fl-mf fl-sug"><b>Split early into ${sizesTxt(sp.sizes).replace(/×/g, ' groups of ')}</b>${lim ? `, to fill within ${secs(lim)}` : ', a belt each'}
+      — each its own manifold. On each input lane: ${bal.ways.map(x => '1→' + x).join(', then ')} (${bal.splitters} splitter${bal.splitters > 1 ? 's' : ''})${
+      bal.loop ? `, ${bal.loop} output${bal.loop > 1 ? 's' : ''} looped back to the front through a merger so the ${k} share exactly` : ''}.
+</div>` : '';
   const mfHTML = s.ins.map(it => manifold(SEL, it)).filter(Boolean).map(m => {
-    const g = SEL.groups || 1, needBelts = m.cr.n;
     if (m.fluid) return `<div class="fl-mf"><b>${esc(itemName(m.item))}</b> ${num(m.rate)}/min on ${m.cr.label}. A pipe manifold fills as the fluid comes; mind the head lift going up.</div>`;
-    const t = m.now.t;
-    return `<div class="fl-mf"><b>${esc(itemName(m.item))}</b> ${num(m.rate)}/min on ${m.cr.label}${needBelts > 1 ? ` — more than one belt: feed it in at least ${needBelts} groups, a belt each` : ''}
-      <div>${m.sizes.length > 1 ? `In ${m.sizes.length} groups (${m.sizes.join(' + ')}), an early split feeding each` : `One manifold of ${n}`}:
-        every machine at 100% after <b class="${lim && t > lim ? 'n-warn' : ''}">${secs(t)}</b>${isFinite(t) ? '' : ` — the belt brings ${num(m.now.short)}/min too little`}
-        <span class="n-hint">(each takes a stack of ${m.hold} first; the first runs after ${secs(m.now.first || 0)})</span></div>
-      ${m.best ? `<div class="fl-sug">Split it early: ${m.best.splitters} splitter${m.best.splitters > 1 ? 's' : ''} into <b>${m.best.k} groups</b> of ${[...new Set(m.best.sizes)].join(' / ')}
-        — fills in <b>${secs(m.best.t)}</b>${m.best.even ? ', the shares exactly equal' : ' (uneven: still levels out — the smaller group backs up, the splitter sends the rest on)'}
-        <button class="bsm act" data-groups="${Math.max(m.best.k, needBelts)}">Use ${Math.max(m.best.k, needBelts)} groups</button></div>`
-        : needBelts > g ? `<div class="fl-sug">Feed it in ${needBelts} groups, a belt each <button class="bsm act" data-groups="${needBelts}">Use ${needBelts} groups</button></div>`
-        : lim && t > lim ? noSplit(m) : ''}</div>`;
+    const t = m.now.t, loopCr = bal?.loop ? carrier(m.item, m.rate * bal.m / k) : null;
+    return `<div class="fl-mf"><b>${esc(itemName(m.item))}</b> ${num(m.rate)}/min on ${m.cr.label}${m.cr.n > 1 ? `, a belt to each group` : ''}:
+      every machine at 100% after <b>${secs(t)}</b>${isFinite(t) ? '' : ` — the belt brings ${num(m.now.short)}/min too little`}${
+      k > 1 && m.one && m.one.t > t ? ` <span class="n-hint">(one manifold: ${secs(m.one.t)})</span>` : ''}
+      <span class="n-hint">— each machine takes a stack of ${m.hold} first${loopCr ? `; with the loop the lane carries ${num(m.rate * bal.m / k)}/min into the balancer (${loopCr.label})` : ''}</span></div>`;
   }).join('');
-  // No grouping gets there: a machine on an uneven share banks a stack first;
-  // only an exact split (2s and 3s) skips that, so name the nearest machine count that splits so
-  function noSplit(m) {
-    let k = m.n; while (!evenSplit(k)) k++;
-    const fs = evenSplit(k), spl = fs.reduce((a, _, i) => a + fs.slice(0, i).reduce((p, x) => p * x, 1), 0);
-    const bank = m.hold / m.per;
-    return `<div class="fl-sug n-warn">No grouping of ${m.n} fills within ${secs(lim)}: a machine on an uneven share first banks a stack of ${m.hold}
-      (${secs(bank * 60)} of its own use). An exact split skips that — ${k} machine${k > 1 ? 's' : ''}${k > m.n ? ` at ${num(m.n / k * 100)}%` : ''},
-      fed by ${spl} splitter${spl > 1 ? 's' : ''} (${fs.map(x => '1→' + x).join(', then ')}), all run at once${k > m.n ? '; or a higher limit' : ''}.</div>`;
-  }
   // outputs: the collector's belt, how mergers share it, byproducts
   const outHTML = s.outs.map((it, j) => {
     const r = f.outputs[it] / N * n, cr = carrier(it, r), pct = r / (cr.cap || Infinity) * 100;
@@ -553,15 +556,12 @@ function inspector() {
     ${rateRows(f.inputs, '←')}${rateRows(f.outputs, '→')}
     <label class="fl-in">Machines <input type="number" id="fl-n" min="1" max="${N}" value="${n}"/> of ${N}</label>
     <label class="fl-in">To a row <input type="number" id="fl-c" min="1" value="${s.cols}"/></label>
-    <label class="fl-in" title="An early split: each group its own manifold">Groups <input type="number" id="fl-g" min="1" max="${n}" value="${SEL.groups || 1}"/></label>
-    ${mfHTML}${outHTML}${sushiHTML}
+    ${splitHTML}${mfHTML}${outHTML}${sushiHTML}
     <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px"><button class="bsm" id="fl-rot" title="A quarter turn (R)">⟳ Turn</button>
       <select id="fl-mv">${L.floors.map((_, i) => `<option value="${i}" ${i === SEL.floor ? 'selected' : ''}>Floor ${i + 1}</option>`).join('')}</select>
       <button class="bsm dan" id="fl-del" title="Take it off (Delete)">Remove</button></div>`;
   $('fl-n').addEventListener('change', e => { SEL.count = Math.max(1, Math.min(N, +e.target.value || 1)); changed(); });
   $('fl-c').addEventListener('change', e => { SEL.cols = Math.max(1, +e.target.value || 1); changed(); });
-  $('fl-g').addEventListener('change', e => { SEL.groups = Math.max(1, Math.min(SEL.count, +e.target.value || 1)); changed(); });
-  el.querySelectorAll('[data-groups]').forEach(bt => bt.addEventListener('click', () => { SEL.groups = Math.min(SEL.count, +bt.dataset.groups); changed(); }));
   $('fl-sushi')?.addEventListener('change', e => { SEL.sushi = e.target.checked; changed(); });
   $('fl-rot').addEventListener('click', () => { SEL.rot = ((SEL.rot || 0) + 1) % 4; changed(); });
   $('fl-mv').addEventListener('change', e => { SEL.floor = +e.target.value; CUR = SEL.floor; changed(); });

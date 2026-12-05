@@ -1501,17 +1501,16 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
           if (+(await page.inputValue('#fl-n').catch(() => 0)) > 1) break pick;
         }
       }
+      // a 1 s limit: the block splits itself early — a balancer, a splitter at each group's start — and makes it
       const insp = await page.locator('#fl-insp').innerText();
-      assert.match(insp, /every machine at 100% after/, insp);
-      // split it early into groups: a splitter at each group's start
-      await page.fill('#fl-g', '2'); await page.dispatchEvent('#fl-g', 'change'); await sleep(300);
-      assert.match(await page.locator('#fl-insp').innerText(), /In 2 groups/);
+      assert.match(insp, /Split early into[\s\S]*every machine at 100% after 0 s/, insp);
       assert.ok(await page.locator('#fl-svg .fl-split').count() > 0, 'early splitters drawn');
+      assert.match(await page.locator('#fl-sum').innerText(), /every machine at 100% within 0 s/);
       // saved with the factory, by itself
       await page.click('#fl-x'); await sleep(2500);
       const fl = (await api('/api/scenarios/plates')).floor_layout;
       assert.ok(fl && fl.floors.length >= 2 && fl.blocks.length >= lineN, JSON.stringify(fl));
-      assert.equal(fl.fill_limit, 1); assert.ok(fl.blocks.some(b => b.groups === 2), 'groups saved');
+      assert.equal(fl.fill_limit, 1);
     });
 
     await step('alternates you haven\'t unlocked, ranked across every saved factory', async () => {

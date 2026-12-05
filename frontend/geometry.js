@@ -397,23 +397,28 @@ export function evenSplit(k) {
   return n === 1 ? f.sort((a, b) => a - b) : null;
 }
 
+/** An exact k-way split from splitters of 2 and 3: split to m = the smallest
+ *  2^a·3^b ≥ k, and when m > k merge the m − k spare outputs back into the
+ *  input (a loop-back balancer), so each of the k gets exactly 1/k.
+ *  → {k, m, ways, splitters, loop (outputs looped back), mergers} */
+export function balancer(k) {
+  let m = Math.max(1, k);
+  while (!evenSplit(m)) m++;
+  const ways = evenSplit(m);
+  const splitters = ways.reduce((a, _, i) => a + ways.slice(0, i).reduce((p, x) => p * x, 1), 0);
+  return { k, m, ways, splitters, loop: m - k, mergers: m > k ? 1 : 0 };
+}
+
 /** The machines (their needs, in order down the belt) in groups of `sizes`, an
- *  early split feeding each group its own manifold: the tree, and the splitters
- *  of the early split. Uneven factors (5, 7…) split as 1→2/1→3 trees anyway —
- *  the shares then aren't equal at first, but still level out. */
+ *  exact early split (a balancer) feeding each group its own manifold: the tree
+ *  (one equal-share node over the groups — a balancer's outputs share evenly,
+ *  and one backed up sends its share on to the rest) and the balancer. */
 export function groupTree(needs, sizes) {
   const groups = [];
   let at = 0;
   sizes.forEach(n => { groups.push(manifoldTree(needs.slice(at, at + n))); at += n; });
-  const build = list => {
-    if (list.length === 1) return { node: list[0], splitters: 0 };
-    const ways = list.length % 3 === 0 && list.length !== 2 && list.length !== 4 ? 3 : 2;
-    const per = Math.ceil(list.length / ways), parts = [];
-    for (let i = 0; i < list.length; i += per) parts.push(list.slice(i, i + per));
-    const kids = parts.map(build);
-    return { node: { s: kids.map(k => k.node) }, splitters: 1 + kids.reduce((a, k) => a + k.splitters, 0) };
-  };
-  return build(groups);
+  const bal = balancer(groups.length);
+  return { node: groups.length === 1 ? groups[0] : { s: groups }, splitters: bal.splitters, bal };
 }
 
 /** Simulate a tree fed `rate`/min from empty: each machine takes one full stack
@@ -459,18 +464,38 @@ export function simulateFill(tree, rate, { hold = 100, dt = 0.25, max = 3600, se
   return { t: Infinity, first, short: Math.max(0, needAll - rate) };
 }
 
-/** How to split a manifold so it fills within `limit` seconds: the fewest
- *  groups (as equal as can be, an early split feeding each) that do, and the
- *  time it takes now. → {now, best: {k, sizes, t, splitters, even} | null} */
-export function groupsFor(needs, rate, limit, opts = {}) {
-  const now = simulateFill(manifoldTree(needs), rate, opts).t;
-  if (!(limit > 0) || now <= limit) return { now, best: null };
-  const n = needs.length;
-  const ks = [2, 3, 4, 6, 8, 9, 12, 16, 18, 24].filter(k => k < n).concat(n > 1 ? [n] : []);   // last: a splitter output per machine
-  for (const k of ks) {
-    const sizes = Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
-    const g = groupTree(needs, sizes), t = simulateFill(g.node, rate, opts).t;
-    if (t <= limit) return { now, best: { k, sizes, t, splitters: g.splitters, even: !!evenSplit(k) && n % k === 0 } };
+/** Sizes of k groups of n machines, as equal as can be (bigger first). */
+export const groupSizes = (n, k) => { const g = Math.max(1, Math.min(k || 1, n)); return Array.from({ length: g }, (_, i) => Math.floor(n / g) + (i < n % g ? 1 : 0)); };
+
+/** The fewest groups of a block's n machines that bring every input's manifold
+ *  to 100% within `limit` s. inputs: [{per (/min a machine), hold}], each fed
+ *  per·n. At least `min` groups (a belt each when one belt can't carry it).
+ *  A group per machine always does it (each gets exactly what it takes), so
+ *  there is always an answer. → {k, sizes, t, now (as `min` groups; past
+ *  the limit only Infinity), bal} */
+export function planGroups(n, inputs, limit, min = 1, opts = {}) {
+  const timeOf = (k, max = opts.max) => {      // a trial stops just past the limit: over it is all it needs to know
+    const sizes = groupSizes(n, k);
+    let worst = 0;
+    for (const x of inputs) {
+      const needs = Array(n).fill(x.per);
+      worst = Math.max(worst, simulateFill(groupTree(needs, sizes).node, x.per * n, { ...opts, max, hold: x.hold }).t);
+      if (worst === Infinity) break;
+    }
+    return worst;
+  };
+  const trial = k => timeOf(k, limit + (opts.settle ?? 15) + 2 * (opts.dt ?? 0.25));
+  const k0 = Math.max(1, Math.min(n, min)), now = limit === null || !(limit >= 0) ? timeOf(k0) : trial(k0);   // over the limit: Infinity will do
+  const pick = (k, t) => ({ k, sizes: groupSizes(n, k), t, now, bal: balancer(k) });
+  if (!(limit >= 0) || limit === null || now <= limit) return pick(k0, now);
+  // the biggest group decides: try each biggest-group size from large to small
+  let lastK = k0;
+  for (let g = Math.ceil(n / k0) - 1; g >= 1; g--) {
+    const k = Math.max(k0, Math.ceil(n / g));
+    if (k === lastK) continue;
+    lastK = k;
+    const t = trial(k);
+    if (t <= limit) return pick(k, t);
   }
-  return { now, best: null };
+  return pick(n, trial(n));
 }

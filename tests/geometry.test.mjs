@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { design, parseSplit, splitBelt, splitSVG, streamCount, feedPattern,
-         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, groupsFor } from '../frontend/geometry.js';
+         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, planGroups, balancer } from '../frontend/geometry.js';
 
 // ── Belt splits ──
 const ev = t => { const v = Number(t); return Number.isFinite(v) ? v : null; };
@@ -151,7 +151,7 @@ test('an early split into equal groups fills sooner; uneven groups still level o
   const needs = Array(6).fill(30);
   const one = simulateFill(manifoldTree(needs), 180, { hold: 50 }).t;
   const g = groupTree(needs, [3, 3]);
-  assert.equal(g.splitters, 1);
+  assert.equal(g.splitters, 1); assert.equal(g.bal.loop, 0);
   const two = simulateFill(g.node, 180, { hold: 50 }).t;
   assert.ok(two < one, `${two} < ${one}`);
   const uneven = simulateFill(groupTree(Array(5).fill(30), [3, 2]).node, 150, { hold: 50 }).t;
@@ -160,12 +160,23 @@ test('an early split into equal groups fills sooner; uneven groups still level o
   assert.equal(groupTree(Array(12).fill(10), [3, 3, 3, 3]).splitters, 3);   // 1→2, then each 1→2
 });
 
-test('the fewest groups that fill within a limit', () => {
-  const needs = Array(6).fill(30);
-  const r = groupsFor(needs, 180, 1e9, { hold: 50 });
-  assert.equal(r.best, null, 'within the limit already: nothing to change');
-  const now = r.now, want = groupsFor(needs, 180, now * 0.7, { hold: 50 });
-  assert.ok(want.best && want.best.t <= now * 0.7, JSON.stringify(want));
-  assert.deepEqual(want.best.sizes, [3, 3]);
-  assert.equal(want.best.even, true);
+test('the planner splits by itself to fill within any limit — a balancer when the groups aren\'t 2s and 3s', () => {
+  const six = [{ per: 30, hold: 50 }];
+  const r = planGroups(6, six, 1e9);
+  assert.equal(r.k, 1, 'within the limit already: one manifold');
+  const want = planGroups(6, six, r.now * 0.7);
+  assert.ok(want.t <= r.now * 0.7, JSON.stringify(want));
+  assert.deepEqual(want.sizes, [3, 3]);
+  // 10 assemblers on a slow item, 5 minutes: no plain manifold gets there, the split does
+  const ten = [{ per: 3, hold: 100 }, { per: 12, hold: 200 }];
+  const p = planGroups(10, ten, 300);
+  assert.ok(p.t <= 300, JSON.stringify(p));
+  assert.ok(p.now > 3600, 'one manifold: over an hour');
+  // 5 groups of 2: split to 6, one output looped back by a merger
+  assert.deepEqual(p.sizes, [2, 2, 2, 2, 2]);
+  assert.deepEqual(balancer(5), { k: 5, m: 6, ways: [2, 3], splitters: 3, loop: 1, mergers: 1 });
+  // any limit, even none to spare: a group per machine — all at once
+  assert.equal(planGroups(7, [{ per: 30, hold: 100 }], 0).t, 0);
+  // more than a belt: at least a group a belt
+  assert.ok(planGroups(8, six, 1e9, 2).k >= 2);
 });

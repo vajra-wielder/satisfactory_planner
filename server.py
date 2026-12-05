@@ -211,7 +211,6 @@ def _clean_layout(v):
                        "x": int(round(_num(b.get("x"), 0))), "y": int(round(_num(b.get("y"), 0))),
                        "count": int(max(1, _num(b.get("count"), 1, 1))),
                        **({"cols": int(max(1, _num(b.get("cols"), 1, 1)))} if b.get("cols") is not None else {}),
-                       **({"groups": int(min(64, max(1, _num(b.get("groups"), 1, 1))))} if b.get("groups") is not None else {}),
                        **({"sushi": True} if b.get("sushi") is True else {}),
                        "rot": int(_num(b.get("rot"), 0, 0)) % 4})
     out = {"floors": floors, "blocks": blocks[:500]}
