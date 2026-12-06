@@ -248,7 +248,12 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   each machine at its own clock, the slowest first on its lane, where a
   manifold fills soonest. Click
   a floor (or its tab) to set its size. Auto-lay the rest places what isn't
-  placed; Tidy lays everything out again — blocks too deep for a floor split
+  placed. From your save lays out the base you've built: each height in the
+  save a floor, each line's machines standing together a block — as many to
+  a row as stand in a row, turned the way they face — pinned where they are
+  (it reads the .sav right there if it hasn't been read); the timing, splits
+  and parts then work on what's built, and Tidy puts what's still to build
+  round it. Tidy lays everything out again — blocks too deep for a floor split
   across floors, packed in shelves with room for belts, in a few orders,
   lengthwise and turned sideways, each flipped end for end where it routes
   better — and keeps the layout with the least belt, crossings, lifts and

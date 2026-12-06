@@ -815,7 +815,7 @@ def _build_list() -> list:
                     "extractors": {supply.GEOTHERMAL: g["count"]}, "materials": g["cost"], "shards": 0, "sloops": 0})
     return out
 
-def _build_progress() -> dict:
+def _build_progress(where: str = None) -> dict:
     """What the last save read has built of each saved factory's plan. Each
     machine in the save counts toward a line that runs its recipe (a generator:
     one of its kind) — the nearest factory first, by its nodes on the map, and
@@ -861,7 +861,8 @@ def _build_progress() -> dict:
         by.setdefault(("m", ln["m"]), []).append(li)
     pairs = []
     rows = [b if isinstance(b, list) else [b["m"], b["r"], b["x"], b["y"]] for b in sv["machines"]]   # (or an older save's)
-    for bi, (m, r, bx, by_) in enumerate(rows):
+    rows = [list(r) + [None, None][:max(0, 6 - len(r))] for r in rows]                              # no height or facing: an older read
+    for bi, (m, r, bx, by_, *_) in enumerate(rows):
         for li in by.get(("r", r) if r else ("m", m), ()):
             d = min((math.hypot(bx - x, by_ - y) for x, y in lines[li]["pts"]), default=1e9)
             pairs.append((d, bi, li))
@@ -873,6 +874,8 @@ def _build_progress() -> dict:
             ln["built"] += 1
             used.add(bi)
             at.append((rows[bi][2], rows[bi][3], ln["key"]))
+            if where and ln["key"] == where:             # where each of its machines stands, for its floor plan
+                ln.setdefault("at", []).append(rows[bi])
     # the floor plan's parts: each splitter, merger, pump… in the save counts for the factory whose
     # machines stand nearest (within 150 m); its belts, lifts, pipes and foundations: as you tick them
     got: dict = {}
@@ -902,6 +905,9 @@ def _build_progress() -> dict:
                 f["materials_left"][it] = f["materials_left"].get(it, 0) + a * left
     for f in out.values():
         f["materials_left"] = {k: math.ceil(v - 1e-9) for k, v in f["materials_left"].items() if v > 1e-9}
+    if where and where in out:
+        out[where]["machines_at"] = [{"line": ln["r"], "m": r[0], "x": r[2], "y": r[3], "z": r[4], "yaw": r[5]}
+                                     for ln in lines if ln["key"] == where for r in ln.get("at", [])]
     return {"read": True, "file": sv.get("file", ""), "when": sv.get("when"), "factories": out,
             "spare": len(sv["machines"]) - len(used), "stock": sv.get("stock") or {}}
 
@@ -2233,6 +2239,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, _build_progress())
             return
 
+        if path == "/api/save-layout":
+            # where a factory's machines stand in the save: its floor plan from what's built
+            key = (qs.get("factory") or [""])[0]
+            p = _build_progress(key)
+            if not p.get("read"):
+                self._json(200, {"read": False, "machines": []})
+                return
+            ms = (p["factories"].get(key) or {}).get("machines_at") or []
+            self._json(200, {"read": True, "file": p.get("file", ""), "machines": ms,
+                             "old": any(m["z"] is None for m in ms)})
+            return
+
         if path == "/api/build-list":
             self._json(200, {"factories": _build_list()})
             return
@@ -2470,7 +2488,8 @@ class Handler(BaseHTTPRequestHandler):
                    "unknown": len([i for i in sv["nodes"] if i not in known]),
                    "unlocks": supply.unlocks(sv["recipes"]) if sv["recipes"] else None,
                    # one short row per machine: [machine, recipe, x, y]
-                   "machines": [[supply.MACHINES[b["c"]], rk.get(b["r"]), b["x"], b["y"]]
+                   # [machine, recipe, x, y, z, which way it faces°]
+                   "machines": [[supply.MACHINES[b["c"]], rk.get(b["r"]), b["x"], b["y"], b.get("z", 0), b.get("yaw", 0)]
                                 for b in sv["machines"] if b["c"] in supply.MACHINES],
                    # splitters, mergers, pumps…: [part, x, y]
                    "logistics": [[b["c"], b["x"], b["y"]] for b in sv.get("logistics") or []],

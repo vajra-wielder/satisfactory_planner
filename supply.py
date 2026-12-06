@@ -17,6 +17,7 @@ sees. Miners always run at the highest tier unlocked (data/progress.yaml).
 Scenarios saved before nodes existed keep their available_resources as they are.
 """
 import json
+import math
 import zlib
 import struct
 import re
@@ -396,7 +397,9 @@ def _objects(b: bytes):
         p += 4 if flags else 0
         if kind == 1:
             f = struct.unpack_from("<10f", b, p + 4)
-            return (1, cls, name, (f[4] / 100, f[5] / 100, f[6] / 100)), p + 48
+            # rotation (a quaternion x, y, z, w) → which way it faces on the map, degrees
+            yaw = math.degrees(math.atan2(2 * (f[3] * f[2] + f[0] * f[1]), 1 - 2 * (f[1] * f[1] + f[2] * f[2])))
+            return (1, cls, name, (f[4] / 100, f[5] / 100, f[6] / 100), round(yaw, 1)), p + 48
         if kind == 0:
             owner, p = text(p)
             return (0, cls, name, owner), p
@@ -483,7 +486,7 @@ def built(b: bytes, objs=None) -> dict:
             r = _RECIPE.search(b, i, min(e, i + 300)) if i >= 0 else None
             if r or cls.startswith("Build_Generator"):
                 machines.append({"c": cls, "r": r.group(1).decode() if r else None,
-                                 "x": round(h[3][0], 1), "y": round(h[3][1], 1)})
+                                 "x": round(h[3][0], 1), "y": round(h[3][1], 1), "z": round(h[3][2], 1), "yaw": h[4]})
         elif h[0] == 0 and "FGInventoryComponent" in h[1] and "Storage" in owner.get(h[3], ""):
             for m in _STACK.finditer(b, s, e):
                 k = m.group(1).decode()

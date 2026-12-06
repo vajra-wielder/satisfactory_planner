@@ -1567,6 +1567,25 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       assert.ok(fl.parts.rows.Foundation.n > 0, 'each part as a row: how many, what one takes');
     });
 
+    await step('your base from your save: its machines as pinned blocks where they stand; Tidy puts the rest round them', async () => {
+      await page.click('#bs-plan'); await page.waitForSelector('#fl-modal.show #fl-lines .fl-line'); await sleep(300);
+      page.once('dialog', d => d.accept());
+      await page.click('#fl-save'); await sleep(1500);
+      await sleep(1000);
+      const sum = await page.locator('#fl-sum').innerText();
+      // the save's 3 smelters, in a row: one pinned block of 3, 3 to a row
+      const blocks = await page.evaluate(async () => (await import('/frontend/floors.js')).plan().L.blocks.map(b => ({ line: b.line, count: b.count, cols: b.cols, pin: b.pin, floor: b.floor })));
+      assert.deepEqual(blocks, [{ line: 'Iron_Ingot', count: 3, cols: 3, pin: true, floor: 0 }], JSON.stringify(blocks));
+      assert.match(sum, /not placed/, sum);
+      // the rest of the plan round it
+      await page.click('#fl-tidy');
+      await page.waitForFunction(() => document.getElementById('fl-tidy').textContent === 'Tidy', null, { timeout: 60000 }); await sleep(300);
+      const after = await page.evaluate(async () => (await import('/frontend/floors.js')).plan().L.blocks.map(b => ({ line: b.line, count: b.count, pin: !!b.pin, x: b.x, y: b.y })));
+      assert.ok(after.some(b => b.pin && b.count === 3), JSON.stringify(after));
+      assert.doesNotMatch(await page.locator('#fl-sum').innerText(), /not placed|off the floor/);
+      await page.click('#fl-x'); await sleep(500);
+    });
+
     await step('alternates you haven\'t unlocked, ranked across every saved factory', async () => {
       await page.click('#dk-rail [data-dk="alts"]');
       await page.waitForFunction(() => /Across all factories/.test(document.getElementById('alts-all')?.textContent || ''), null, { timeout: 20000 });

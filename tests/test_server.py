@@ -365,10 +365,11 @@ class Save(unittest.TestCase):
             return struct.pack("<i", len(b)) + b
         F = "/Game/FactoryGame/Buildable/Factory/"
         smelter, box = "Persistent_Level:PersistentLevel.Build_SmelterMk1_C_1", "Persistent_Level:PersistentLevel.Build_StorageContainerMk1_C_2"
-        def actor(cls, name, x, y):
+        def actor(cls, name, x, y, z=0, q=(0, 0, 0, 1)):
             return (struct.pack("<i", 1) + fstr(cls) + fstr("Persistent_Level") + fstr(name) + struct.pack("<I", 0)
-                    + struct.pack("<i", 1) + struct.pack("<10f", 0, 0, 0, 1, x * 100, y * 100, 0, 1, 1, 1) + struct.pack("<i", 0))
-        heads = [actor(F + "SmelterMk1/Build_SmelterMk1.Build_SmelterMk1_C", smelter, 120, -40),
+                    + struct.pack("<i", 1) + struct.pack("<10f", *q, x * 100, y * 100, z * 100, 1, 1, 1) + struct.pack("<i", 0))
+        # a smelter 12 m up, turned a quarter (a quaternion about z)
+        heads = [actor(F + "SmelterMk1/Build_SmelterMk1.Build_SmelterMk1_C", smelter, 120, -40, 12, (0, 0, math.sin(math.pi / 4), math.cos(math.pi / 4))),
                  actor(F + "StorageContainerMk1/Build_StorageContainerMk1.Build_StorageContainerMk1_C", box, 0, 0),
                  struct.pack("<i", 0) + fstr("/Script/FactoryGame.FGInventoryComponent") + fstr("Persistent_Level")
                  + fstr(box + ".StorageInventory") + struct.pack("<I", 0) + fstr(box),
@@ -384,7 +385,7 @@ class Save(unittest.TestCase):
         level = (struct.pack("<ii", len(toc), 0) + toc + struct.pack("<ii", len(data), 0) + data)
         raw = struct.pack("<I", 0x9E2A83C1) + b"\x00" * 44 + zlib.compress(b"\x00" * 30 + level + b"\x00" * 30)
         got = supply.read(raw)
-        self.assertEqual(got["machines"], [{"c": "Build_SmelterMk1", "r": "Recipe_IngotIron", "x": 120.0, "y": -40.0}])
+        self.assertEqual(got["machines"], [{"c": "Build_SmelterMk1", "r": "Recipe_IngotIron", "x": 120.0, "y": -40.0, "z": 12.0, "yaw": 90.0}])
         self.assertEqual(got["stock"], {"Desc_IronPlate": 500})
         self.assertEqual(got["logistics"], [{"c": "Conveyor_Splitter", "x": 125.0, "y": -40.0}])   # a part the floor plan counts
         self.assertEqual(supply.recipe_keys()["Recipe_IngotIron"], "Iron_Ingot")
@@ -422,6 +423,24 @@ class BuildProgress(_Temp):
         self.assertEqual(p["spare"], 0)
         server.SAVE_NODES_PATH.write_text(json.dumps({"nodes": []}))      # a save from before: nothing to say
         self.assertFalse(server._build_progress()["read"])
+
+    def test_where_a_factorys_machines_stand(self):
+        # for its floor plan: each of its machines in the save, where it stands, how high, which way it faces
+        import json
+        iron = [k for k, v in supply.map_nodes().items() if v["r"] == "Iron_Ore" and not v.get("w")]
+        a = supply.map_nodes()[iron[0]]
+        _solved(self, "west", resource_nodes=[{"resource": "Iron_Ore", "extractor": "Miner", "nodes": [iron[0]]}],
+                objective={"Iron_Ingot": 1})
+        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "x.sav", "nodes": [iron[0]],
+            "machines": [["Smelter", "Iron_Ingot", a["x"] + 20, a["y"], 4.0, 90.0], ["Smelter", "Iron_Ingot", a["x"] + 26, a["y"], 4.0, 90.0],
+                         ["Smelter", "Iron_Ingot", a["x"] + 20, a["y"], 20.0, 0.0]]}))
+        ms = server._build_progress("west")["factories"]["west"]["machines_at"]
+        self.assertEqual(sorted((m["z"], m["yaw"]) for m in ms), [(4.0, 90.0), (4.0, 90.0), (20.0, 0.0)])
+        self.assertTrue(all(m["line"] == "Iron_Ingot" and m["m"] == "Smelter" for m in ms))
+        self.assertNotIn("machines_at", server._build_progress()["factories"]["west"])     # only when asked
+        # a read from before heights were kept: said so, so it's read again
+        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "x.sav", "nodes": [], "machines": [["Smelter", "Iron_Ingot", a["x"] + 20, a["y"]]]}))
+        self.assertIsNone(server._build_progress("west")["factories"]["west"]["machines_at"][0]["z"])
 
     def test_the_floor_plans_parts_count_too(self):
         # splitters by its machines count for it, one far off doesn't; belts count as you tick them

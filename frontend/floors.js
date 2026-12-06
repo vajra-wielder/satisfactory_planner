@@ -900,6 +900,72 @@ function roomier() {
   return out;
 }
 
+// ── Your base, from your save ──
+// Where the save has this factory's machines (each counted to the factory whose nodes are nearest, as
+// the build sheet does): each height a floor, each line's machines standing together a block — as many
+// to a row as stand in a row, turned the way they face — pinned where they are, so Tidy and Auto-lay
+// put what's still to build round them.
+async function fromSave() {
+  if (!BUILT.key) { alert('Save this factory first: its machines are found by its name.'); return; }
+  let d = await fetch(`/api/save-layout?factory=${encodeURIComponent(BUILT.key)}`).then(r => r.json()).catch(() => ({ read: false }));
+  if (!d.read || d.old) {                       // no save read, or read before heights were kept: read it now
+    const f = await new Promise(res => {
+      const inp = Object.assign(document.createElement('input'), { type: 'file', accept: '.sav' });
+      inp.addEventListener('change', () => res(inp.files[0] || null));
+      inp.click();
+    });
+    if (!f) return;
+    try { await (await import('./unlocks.js')).uploadSave(f); } catch (e) { alert(String(e.message || e)); return; }
+    d = await fetch(`/api/save-layout?factory=${encodeURIComponent(BUILT.key)}`).then(r => r.json());
+  }
+  const ms = (d.machines || []).filter(m => lineOf(m.line) && m.z != null);
+  if (!ms.length) { alert(`Your save${d.file ? ` (${d.file})` : ''} has none of this factory's machines yet.`); return; }
+  const L = layout();
+  if (L.blocks.length && !confirm(`Lay it out as your save has it (${ms.length} machines)? What's on the floors now is replaced — undo puts it back.`)) return;
+  L.blocks = layoutFrom(ms, L);
+  CUR = 0; SEL = null; fit(); changed();
+}
+// machines [{line, m, x, y, z, yaw}] (map metres) → floors on L, and pinned blocks
+function layoutFrom(ms, L) {
+  // floors: heights more than 4 m apart
+  const zs = [...new Set(ms.map(m => m.z))].sort((a, b) => a - b), level = [];
+  zs.forEach(z => { if (!level.length || z - level[level.length - 1][0] > 4) level.push([z]); else level[level.length - 1].push(z); });
+  const floorOf = z => level.findIndex(l => l.includes(z));
+  const size = m => MACHINE_SIZE[m] || [8, 8, 8];
+  const x0 = Math.min(...ms.map(m => m.x - Math.max(...size(m.m).slice(0, 2)) / 2)) - FOUND;
+  const y0 = Math.min(...ms.map(m => m.y - Math.max(...size(m.m).slice(0, 2)) / 2)) - FOUND;
+  const x1 = Math.max(...ms.map(m => m.x + Math.max(...size(m.m).slice(0, 2)) / 2)) + FOUND;
+  const y1 = Math.max(...ms.map(m => m.y + Math.max(...size(m.m).slice(0, 2)) / 2)) + FOUND;
+  const fw = Math.min(60, Math.ceil((x1 - x0) / FOUND) + 1), fd = Math.min(60, Math.ceil((y1 - y0) / FOUND) + 1);
+  L.floors = level.map((_, i) => ({ w: fw, d: fd, ...(i === 0 ? { outside: true } : {}) }));
+  // blocks: a line's machines on a floor, standing within reach of each other
+  const blocks = [];
+  let id = 1;
+  const groups = {};
+  ms.forEach(m => { (groups[`${m.line}|${floorOf(m.z)}`] = groups[`${m.line}|${floorOf(m.z)}`] || []).push(m); });
+  Object.entries(groups).forEach(([k, g]) => {
+    const [line, fl] = [k.slice(0, k.lastIndexOf('|')), +k.slice(k.lastIndexOf('|') + 1)];
+    const reach = Math.max(...size(g[0].m).slice(0, 2)) + 8, seen = new Set();
+    g.forEach(m0 => {
+      if (seen.has(m0)) return;
+      const c = [m0]; seen.add(m0);
+      for (let i = 0; i < c.length; i++) g.forEach(m => { if (!seen.has(m) && Math.hypot(m.x - c[i].x, m.y - c[i].y) <= reach) { seen.add(m); c.push(m); } });
+      // the way most of them face, a quarter turn at a time; as many to a row as stand in one
+      const turns = c.map(m => ((Math.round((m.yaw || 0) / 90) % 4) + 4) % 4), rot = [0, 1, 2, 3].sort((a, b) => turns.filter(t => t === b).length - turns.filter(t => t === a).length)[0];
+      const across = rot % 2 ? m => m.x : m => m.y, tol = Math.min(...size(m0.m).slice(0, 2)) / 2;
+      const rows = [];
+      [...c].sort((a, b) => across(a) - across(b)).forEach(m => { const r = rows.find(r => Math.abs(across(r[0]) - across(m)) <= tol); if (r) r.push(m); else rows.push([m]); });
+      const b = { id: id++, line, floor: fl, x: 0, y: 0, count: c.length, rot, cols: Math.max(...rows.map(r => r.length)), pin: true };
+      const sh = shape(b), cx = c.reduce((a, m) => a + m.x, 0) / c.length - x0, cy = c.reduce((a, m) => a + m.y, 0) / c.length - y0;
+      Object.assign(b, { x: Math.round(cx - sh.W / 2), y: Math.round(cy - sh.D / 2) });
+      const s2 = shape(b);                        // where its box ended up: moved so its machines' middle is theirs
+      b.x += Math.round(cx - (s2.box[0] + s2.box[2] / 2)); b.y += Math.round(cy - (s2.box[1] + s2.box[3] / 2));
+      blocks.push(b);
+    });
+  });
+  return blocks;
+}
+
 // ── A build guide: floor by floor, in the order you'd build it ──
 function guideHTML() {
   const P0 = plan(), FA = P0.FA, L = P0.L, DK = [...new Set(links().map(n => n.dock).filter(Boolean))];
@@ -969,6 +1035,7 @@ export function openFloors() {
             <span class="fl-size" title="How long a manifold may take to bring every machine to 100% from empty (each machine takes a full stack into its input slot before items pass it by). Each block splits its feed by itself to make it">Fill within <input type="number" id="fl-lim" min="0" step="5" placeholder="any"/> s</span>
             <button class="bsm" id="fl-auto" title="Place what isn't placed yet: line by line, row after row, a floor after another">Auto-lay the rest</button>
             <button class="bsm act" id="fl-tidy" title="Lay everything out again: a few ways tried, the one with the least belt, crossings, lifts and floors kept (undo puts it back)">Tidy</button>
+            <button class="bsm" id="fl-save" title="Lay it out as your save has it: each height a floor, each line's machines a block where they stand, pinned — Tidy then puts what's still to build round them">From your save</button>
             <button class="bsm" id="fl-guide" title="A build guide: floor by floor, what to build in order, with its parts — to print or keep open">Build guide</button>
             <button class="bsm" id="fl-clear" title="Take everything off every floor">Clear</button></div>
           <div class="fl-view" id="fl-view"><svg id="fl-svg"></svg><div class="mp-tip" id="fl-tip"></div></div>
@@ -1273,6 +1340,7 @@ function wire(m) {
   });
   $('fl-auto').addEventListener('click', () => { autoLay(); changed(); });
   $('fl-guide').addEventListener('click', openGuide);
+  $('fl-save').addEventListener('click', () => { fromSave(); });
   // the floor size that holds it on a few floors: every floor that size, laid out again
   $('fl-sum').addEventListener('click', e => {
     const bt = e.target.closest('#fl-roomy');
