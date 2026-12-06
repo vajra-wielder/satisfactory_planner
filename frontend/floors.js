@@ -37,7 +37,7 @@
  * Saved with the factory (SC.floor_layout): undoable, saved by itself, never
  * re-solved for.
  */
-import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, LOGISTICS, PROGRESS, TRANSPORT, BUILT, mCol, MABBR, setLogistics } from './state.js';
+import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics } from './state.js';
 import { itemColor, manifoldTree, groupTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
 import { carrier as carrier0, ordered, rname } from './ui.js';
 
@@ -54,11 +54,15 @@ const FOUND = 8, GAP = 1, BELT = 1, STEP = 1.5, PAD = 0.5, BELT_LAYER = 4;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = v => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : +v.toFixed(2)).toLocaleString();
+// a block's label, cut to the width it has (about 5.5 px a character)
+const fitLabel = (px, t) => { const n = Math.max(4, Math.floor(px / 5.5)); return esc(t.length > n ? t.slice(0, n - 1) + '…' : t); };
 const sizesTxt = z => { const c = {}; z.forEach(x => { c[x] = (c[x] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[0] - a[0]).map(([x, k]) => `${k}×${x}`).join(' + '); };
 const secs = t => (!isFinite(t) ? 'over 4 h' : t < 90 ? `${Math.round(t)} s` : `${(t / 60).toFixed(t < 600 ? 1 : 0)} min`);
 
 let CUR = 0, SEL = null, K = 6;          // the floor whose size the bar sets, the block picked, px per metre
-const PADX = 34, TOP = 64, GAPF = 14;    // the drawing's margins; metres between floors side by side
+let PADX = 34, TOP = 64;                  // the drawing's margins (room for stations outside the floors)
+const GAPF = 14;                         // metres between floors side by side
+const margins = () => { PADX = 34 + 14 * K; TOP = 50 + 14 * K; };
 // where each floor starts in the drawing, in metres from the left
 const offsets = () => { let o = 0; return layout().floors.map(f => { const x = o; o += f.w * FOUND + GAPF; return x; }); };
 // the floor under a point of the drawing (metres from its left), and where on it
@@ -82,6 +86,22 @@ const lines = () => {
   return LMEMO.get(RESULT);
 };
 const lineOf = key => lines().find(f => f.recipe_key === key);
+// Each machine's clock in a block, against the line's average (1 = average). A line with no power
+// shards or somersloops runs every machine at one even clock: the same output for less power, and
+// its splits share exactly. One with them keeps its clocks, dealt to its blocks slowest first — at the
+// front of a manifold a machine that needs less banks its stack sooner and lets the rest through.
+const evenable = f => !(f.layout || []).some(g => (g.shards || 0) > 0 || (g.sloops || 0) > 0);
+function clocksOf(b) {
+  const f = lineOf(b.line);
+  if (!f || evenable(f)) return Array(Math.max(1, b.count)).fill(1);
+  const all = (f.layout?.length ? f.layout.flatMap(g => Array(g.count).fill(+g.clock_pct || 100)) : Array(f.machines_final).fill(+f.clock_pct || 100))
+    .sort((x, y) => x - y);
+  const mean = all.reduce((a, v) => a + v, 0) / (all.length || 1) || 100;
+  const before = layout().blocks.filter(o => o.line === b.line && o !== b && (o.id || 0) < (b.id || 0)).reduce((a, o) => a + o.count, 0);
+  return Array.from({ length: Math.max(1, b.count) }, (_, i) => (all[Math.min(all.length - 1, before + i)] ?? mean) / mean);
+}
+const clockSig = b => clocksOf(b).map(v => v.toFixed(3)).join(',');
+const wsum = b => clocksOf(b).reduce((a, v) => a + v, 0);        // the block's machines, in average machines
 const placed = key => layout().blocks.filter(b => b.line === key).reduce((a, b) => a + b.count, 0);
 
 // A block's shape, in floor metres as placed: its box, machines, lanes,
@@ -167,7 +187,8 @@ export function shape(b) {
   const outAt = Object.fromEntries(outs.map((it, j) => [it, tf(colX(j) + BELT / 2, D + 0.5)]));
   const box = rect(0, 0, W, D);
   return { f, w, l, h, W: box[2], D: box[3], box, machines, lanes, stubs, feeders, collectors, splitters, balancers, feeds,
-           cols, rows, sizes, bal, balIns, ins, outs, in: inAt, out: outAt, BW };
+           cols, rows, sizes, bal, balIns, ins, outs, in: inAt, out: outAt, BW,
+           w: clocksOf(b), clock: f ? (f.layout?.length ? f.layout.reduce((a, g) => a + g.count * (+g.clock_pct || 100), 0) / f.layout.reduce((a, g) => a + g.count, 0) : +f.clock_pct || 100) : 100 };
 }
 // How many to a row by itself: as many as fit the floor's width
 function autoCols(f, n, bw = 0, across = null) {
@@ -197,24 +218,26 @@ export function split(b, lim = factory().budget.get(b) ?? (layout().fill_limit >
   if (!f) return { k: 1, sizes: [n], t: 0, now: 0, bal: null };
   const N = f.machines_final;
   const ins = Object.keys(f.inputs || {}).filter(it => f.inputs[it] > 0), sol = ins.filter(it => !FLUIDS.has(it));
-  const solids = sol.map(it => ({ per: f.inputs[it] / N, hold: STACKS[it] || 100 }));
-  const min = Math.max(1, ...ins.map(it => carrier(it, f.inputs[it] / N * n).n || 1));
+  const w = clocksOf(b);
+  const solids = sol.map(it => ({ per: f.inputs[it] / N, hold: STACKS[it] || 100, needs: w.map(v => f.inputs[it] / N * v) }));
+  const ws = wsum(b);
+  const min = Math.max(1, ...ins.map(it => carrier(it, f.inputs[it] / N * ws).n || 1));
   // a balancer per solid lane; one whose loop needs a faster belt than the lane costs the most
   const score = (k, bal) => sol.reduce((a, it) => {
-    const r = f.inputs[it] / N * n, base = carrier(it, r), loop = carrier(it, r * bal.m / k);
+    const r = f.inputs[it] / N * ws, base = carrier(it, r), loop = carrier(it, r * bal.m / k);
     return a + (loop.cap > base.cap + 1e-9 || loop.n > base.n ? 1000 : 0) + bal.splitters + bal.mergers;
   }, 0) + k / 2;
-  const key = ['split', b.line, n, lim ?? '-', min, PROGRESS.belt, ...solids.map(x => `${x.per}:${x.hold}`)].join('|');
+  const key = ['split', b.line, n, lim ?? '-', min, PROGRESS.belt, clockSig(b), ...solids.map(x => `${x.per}:${x.hold}`)].join('|');
   return memo(key, () => solids.length ? planGroups(n, solids, lim, min, { dt: 1, max: 4 * 3600, score })
     : { k: Math.min(n, min), sizes: groupSizes(n, min), t: 0, now: 0, bal: min > 1 ? balancer(min) : null });
 }
 export function manifold(b, item) {
   const f = lineOf(b.line);
   if (!f || !(f.inputs?.[item] > 0)) return null;
-  const per = f.inputs[item] / f.machines_final, n = b.count, rate = per * n, cr = carrier(item, rate);
+  const per = f.inputs[item] / f.machines_final, n = b.count, rate = per * wsum(b), cr = carrier(item, rate);
   const fluid = FLUIDS.has(item), hold = STACKS[item] || 100, sp = split(b), sizes = sp.sizes;
-  return memo([item, per, n, sizes.join(','), hold].join('|'), () => {
-    const needs = Array(n).fill(per);
+  return memo([item, per, n, sizes.join(','), hold, clockSig(b)].join('|'), () => {
+    const needs = clocksOf(b).map(v => per * v);
     const now = fluid ? null : simulateFill(sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs), rate, SIM(hold));
     let one;   // as one manifold: only the inspector asks, so worked out when it does
     return { item, per, n, rate, cr, hold, fluid, now, sizes, bal: sp.bal,
@@ -229,7 +252,7 @@ function links() {
   const L = layout(), blocks = L.blocks.filter(b => lineOf(b.line)), out = [];
   const byLine = {};
   blocks.forEach(b => (byLine[b.line] = byLine[b.line] || []).push(b));
-  const share = bs => { const t = bs.reduce((a, b) => a + b.count, 0) || 1; return bs.map(b => [b, b.count / t]); };
+  const share = bs => { const t = bs.reduce((a, b) => a + wsum(b), 0) || 1; return bs.map(b => [b, wsum(b) / t]); };   // by what each block's machines run at
   const flows = lines(), made = {}, used = {};
   flows.forEach(f => Object.entries(f.outputs || {}).forEach(([it, r]) => (made[it] = made[it] || []).push([f, r])));
   flows.forEach(f => Object.entries(f.inputs || {}).forEach(([it, r]) => { used[it] = (used[it] || 0) + r; }));
@@ -262,6 +285,44 @@ function links() {
     if (n.from === 'IN') { n.dock = D.in[n.item]; n.fl[0] = n.dock.floor; }
     if (n.to === 'OUT') { n.dock = D.out[n.item]; n.fl[1] = n.dock.floor; }
   });
+  return out;
+}
+
+// What stands at a dock: a belt (or pipe) from outside, a truck station, or a train station with its
+// freight platforms. Yours if you've picked (click the dock), else how the Blackboard's route brings it.
+let BOARD = null;                             // the Blackboard: its routes (mode, trip time) and vehicles
+function routeOf(d) {
+  if (!BOARD || !BUILT.key) return null;
+  const me = BUILT.key, srcs = d.side === 'in' ? (SC.from_factories || []).filter(x => x.item === d.item).map(x => x.factory) : [];
+  const rs = BOARD.layout?.routes || [];
+  for (const src of srcs) {
+    const r = rs.find(r => { const st = r.stops || [r.a, r.b]; return st.includes(me) && st.includes(src); });
+    if (r) return { mode: r.mode || 'train', trip: +r.trip_min || 1, src };
+  }
+  return null;
+}
+function station(d) {
+  const L = layout(), fluid = FLUIDS.has(d.item), rt = routeOf(d);
+  const auto = rt ? (rt.mode === 'train' ? 'train' : rt.mode === 'truck' || rt.mode === 'tractor' ? 'truck' : 'belt') : 'belt';
+  let kind = L.docks?.[`${d.side}:${d.item}`] || auto;
+  if (fluid && kind === 'truck') kind = 'belt';          // a truck carries no fluid (unpackaged)
+  const best = TRANSPORT.belts?.[PROGRESS.belt] || 780, stack = STACKS[d.item] || 100;
+  const P = LOGISTICS.parts || {}, out = { kind, auto: kind === auto, route: rt, parts: {}, blocks: [], label: '' };
+  if (kind === 'train') {
+    const plat = Math.max(1, Math.ceil(d.rate / (fluid ? 1200 : 2 * best) - 1e-9)), pn = fluid ? 'Fluid_Freight_Platform' : 'Freight_Platform';
+    out.parts = { Train_Station: 1, [pn]: plat };
+    out.blocks = [P.Train_Station?.size_m || [16, 10], ...Array(plat).fill(P[pn]?.size_m || [16, 10])];
+    const v = BOARD?.vehicles?.train;
+    const cars = rt && v ? Math.ceil(d.rate * rt.trip / (fluid ? v.fluid : v.stacks * stack) - 1e-9) : null;
+    out.label = `a train station, ${plat} ${fluid ? 'fluid ' : ''}freight platform${plat > 1 ? 's' : ''}${cars ? ` — about ${cars} freight car${cars > 1 ? 's' : ''} on the route from ${esc(rt.src)}` : ''}`;
+  } else if (kind === 'truck') {
+    const per = Math.min((P.Truck_Station?.stacks_per_min || 120) * stack, 2 * best), n = Math.max(1, Math.ceil(d.rate / per - 1e-9));
+    out.parts = { Truck_Station: n };
+    out.blocks = Array(n).fill(P.Truck_Station?.size_m || [16, 12]);
+    const v = BOARD?.vehicles?.truck;
+    const trucks = rt && v ? Math.ceil(d.rate * rt.trip / (v.stacks * stack) - 1e-9) : null;
+    out.label = `${n} truck station${n > 1 ? 's' : ''}${trucks ? ` — about ${trucks} truck${trucks > 1 ? 's' : ''} on the route from ${esc(rt.src)}` : ''}`;
+  } else out.label = fluid ? 'a pipe from outside' : 'a belt from outside';
   return out;
 }
 
@@ -318,6 +379,7 @@ function legs() {
 const FMEMO = new WeakMap();
 // how long each way is, in metres, as last routed: from (block id or IN) | to (block id or OUT) | item
 const DIST = new Map();
+const viaKey = pt => `${legKey(pt)}|${pt.floor}`;                 // a way's part on one floor
 const legKey = n => `${n.from === 'IN' ? 'IN' : n.from.id}|${n.to === 'OUT' ? 'OUT' : n.to.id}|${n.item}`;
 // not routed yet: from where the blocks stand, and a floor's height for each floor up or down
 const guess = n => {
@@ -331,10 +393,10 @@ function factory() {
   if (FROZEN) return FROZEN;
   const L = layout(), bs = L.blocks.filter(b => lineOf(b.line)), lim = L.fill_limit > 0 ? L.fill_limit : null;
   if (!RESULT || !bs.length) return { t: 0, done: new Map(), budget: new Map(), fastest: false, fast: new Set() };
-  let key = [lim, ...bs.map(b => `${b.id}:${b.line}:${b.count}:${b.sushi ? 1 : 0}:${b.floor}`)].join('|');
+  let key = [lim, ...bs.map(b => `${b.id}:${b.line}:${b.count}:${b.sushi ? 1 : 0}:${b.floor}:${clockSig(b)}`)].join('|');
   const per = FMEMO.get(RESULT) || new Map();
   FMEMO.set(RESULT, per);
-  const idx = new Map(bs.map((b, i) => [b, i])), made = (b, it) => { const f = lineOf(b.line); return (f.outputs[it] || 0) / f.machines_final * b.count; };
+  const idx = new Map(bs.map((b, i) => [b, i])), made = (b, it) => { const f = lineOf(b.line); return (f.outputs[it] || 0) / f.machines_final * wsum(b); };
   // each way: its share of what its maker makes, how much its belts carry, how long items take down it
   // (its routed length over the belt's speed — before it's routed, from where the blocks stand)
   const feeds = links().map(n => {
@@ -348,7 +410,7 @@ function factory() {
   if (per.has(key)) return per.get(key);
   const spec = (b, lim) => {
     const f = lineOf(b.line), N = f.machines_final, sizes = split(b, lim).sizes;
-    return { n: b.count, outs: Object.fromEntries(Object.entries(f.outputs || {}).map(([it, r]) => [it, r / N])),
+    return { n: b.count, w: clocksOf(b), outs: Object.fromEntries(Object.entries(f.outputs || {}).map(([it, r]) => [it, r / N])),
              outHold: Object.fromEntries(Object.keys(f.outputs || {}).map(it => [it, FLUIDS.has(it) ? 50 : STACKS[it] || 100])),
              ins: Object.entries(f.inputs || {}).filter(([, r]) => r > 0).map(([it, r]) => ({ item: it, per: r / N, hold: FLUIDS.has(it) ? 50 : STACKS[it] || 100, fluid: FLUIDS.has(it), sizes })) };
   };
@@ -501,7 +563,8 @@ export function plan({ route = true } = {}) {
     const [p, q] = n.fl;
     if (!L.floors[p] || !L.floors[q]) return;
     if (p === q) { parts.push({ ...n, floor: p }); return; }
-    const at = shaft(L, sh, p, q, n.a);
+    const ov = L.lift_at?.[`${n.key}|${p}|${q}`];            // where you put it: there, or the nearest free spot to it
+    const at = shaft(L, sh, p, q, ov || n.a);
     const k = `${at}|${n.key}|${p}|${q}`;
     const lf = lifts.get(k) || { at, key: n.key, items: new Set(), rate: 0, from: p, to: q, legs: new Set() };
     lf.rate += n.rate; lf.items.add(n.item); lf.legs.add(n);
@@ -521,9 +584,16 @@ export function plan({ route = true } = {}) {
     if (!m.size) F.use.delete(c);
   });
   const todo = route ? parts : [];            // while a block is dragged: no belts until it's dropped
+  // a way you've dragged through a point: by way of it, both halves routed, and left as you put it
+  const route2 = (F, g, pt) => {
+    const v = L.via?.[viaKey(pt)];
+    if (!v) return astar(g, pt.a, pt.b, F.use, pt.key) || [];
+    const h1 = astar(g, pt.a, v, F.use, pt.key) || [], h2 = astar(g, v, pt.b, F.use, pt.key) || [];
+    return [...h1, ...h2.slice(1)];
+  };
   todo.forEach(pt => {
     const F = floors[pt.floor];
-    pt.cells = astar(grid(L, sh, pt.floor), pt.a, pt.b, F.use, pt.key) || [];
+    pt.cells = route2(F, grid(L, sh, pt.floor), pt);
     take(F, pt.cells, pt.key, 1);
   });
   // a second pass: each way that crosses another, taken up and laid again round the rest (the
@@ -533,7 +603,7 @@ export function plan({ route = true } = {}) {
     let better = false;
     [...todo].reverse().forEach(pt => {
       const F = floors[pt.floor], was = crosses(F, pt.cells, pt.key);
-      if (!was) return;
+      if (!was || L.via?.[viaKey(pt)]) return;
       take(F, pt.cells, pt.key, -1);
       const again = astar(grid(L, sh, pt.floor), pt.a, pt.b, F.use, pt.key, 16) || [];   // an overpass: two lifts, and the bother
       const now = crosses(F, again, pt.key);
@@ -624,14 +694,18 @@ export function plan({ route = true } = {}) {
   });
   const rs = [...risers.values()].map(r => {
     const cr = crOf(r.key, r.lifts[0].items, r.rate, r.legs), up = r.to > r.from;
-    const pumps = cr.fluid && up ? Math.ceil(r.rise / pumpP.head_m - 1e-9) * cr.n : 0;
+    // what it climbs with no pump: the head lift of what puts it out — a refinery, blender or packager
+    // (10 m), an extractor bringing it from the factory's own nodes (10 m); from elsewhere, none
+    const free = Math.min(...[...r.legs].map(n => (n.from === 'IN' ? ((SC.resource_nodes || []).some(x => x.resource === n.item) ? 10 : 0)
+      : HEAD_LIFT[lineOf(n.from.line)?.machine] || 0)));
+    const pumps = cr.fluid && up ? Math.ceil(Math.max(0, r.rise - (isFinite(free) ? free : 0)) / pumpP.head_m - 1e-9) * cr.n : 0;
     r.lifts.forEach(l => { l.pumps = pumps; l.riser = r; });          // shown on each lift: its riser's
     return { ...r, cr, pumps, pumpMW: pumps * (pumpP.power_mw || 0) };
   });
   // each way's length, for how long items take down it: on the floors, and up or down its lift
   lfs.forEach(l => l.legs.forEach(n => metres.set(legKey(n), (metres.get(legKey(n)) || 0) + l.rise)));
   DIST.clear(); metres.forEach((m, k) => DIST.set(k, m));
-  const out = { L, sh, floors, lifts: lfs, risers: rs, bad, heights, fh, FA };
+  const out = { L, sh, floors, lifts: lfs, risers: rs, bad, heights, fh, FA, docks: [...new Set(ls.map(n => n.dock).filter(Boolean))] };
   out.parts = partsOf(out);
   return out;
 }
@@ -651,12 +725,12 @@ function partsOf(P, only = null) {        // only: one floor's
     if (only != null && b.floor !== only) return;
     const f = s.f, N = f.machines_final, n = b.count;
     mw += (f.power_mw || 0) * n / N;
-    const crIn = it => carrier(it, f.inputs[it] / N * n), crOut = it => carrier(it, f.outputs[it] / N * n);
+    const ws = wsum(b), crIn = it => carrier(it, f.inputs[it] / N * ws), crOut = it => carrier(it, f.outputs[it] / N * ws);
     s.lanes.forEach(x => run(x.dir === 'in' ? crIn(x.item) : crOut(x.item), len(x.r)));
     s.feeders.forEach(x => run(crIn(x.item), len(x.r)));
     s.collectors.forEach(x => run(crOut(x.item), len(x.r)));
     s.stubs.forEach(x => run(carrier(x.item, 1), Math.abs(x.a[0] - x.b[0]) + Math.abs(x.a[1] - x.b[1])));
-    s.feeds.forEach(x => run(carrier(x.item, f.inputs[x.item] / N * n * x.share), x.m));
+    s.feeds.forEach(x => run(carrier(x.item, f.inputs[x.item] / N * ws * x.share), x.m));
     // manifolds: a splitter before each machine but a group's last; the feeder parts at each row after the first
     s.ins.filter(it => !FLUIDS.has(it)).forEach(() => { add('Conveyor_Splitter', s.sizes.reduce((a, g) => a + g - 1, 0) + s.rows - 1); });
     s.outs.filter(it => !FLUIDS.has(it)).forEach(() => { add('Conveyor_Merger', n - 1 + s.rows - 1); });
@@ -675,6 +749,8 @@ function partsOf(P, only = null) {        // only: one floor's
   // a lift costs by its height, rounded up to an even number of metres
   P.risers.forEach(r => { if (only != null && r.from !== only) return; run(r.cr, r.cr.fluid ? r.rise : Math.ceil(r.rise / 2 - 1e-9) * 2, true); add(r.pump, r.pumps); mw += r.pumpMW; });
   add('Foundation', P.L.floors.reduce((a, f, i) => a + (only == null || i === only ? f.w * f.d : 0), 0));
+  // the stations at the docks
+  (P.docks || []).forEach(d => { if (only == null || d.floor === only) Object.entries(station(d).parts).forEach(([k, n]) => add(k, n)); });
   // a row each: how many (or metres) and what one (or a metre) takes; and what all of it costs
   const rows = {};
   ['belt', 'lift', 'pipe'].forEach(kind => Object.entries(metres[kind]).forEach(([t, m]) => {
@@ -728,7 +804,7 @@ export function tidy() {
   // a block too deep for a floor: as many rows as fit, the rest a block of its own (for the floor above)
   for (let i = 0; i < L.blocks.length; i++) {
     const b = L.blocks[i];
-    if (!lineOf(b.line)) continue;
+    if (!lineOf(b.line) || b.pin) continue;           // a pinned block stays as you put it
     delete b.cols; b.rot = 0;
     const s = shape(b), room = f0.d * FOUND - 6;
     if (s.D <= room || s.rows < 2) continue;
@@ -737,7 +813,7 @@ export function tidy() {
     L.blocks.splice(i + 1, 0, { id: nextId(), line: b.line, floor: 0, x: 0, y: 0, count: b.count - fit, rot: 0, ...(b.sushi ? { sushi: true } : {}) });
     b.count = fit;
   }
-  const bs = L.blocks.filter(b => lineOf(b.line));
+  const bs = L.blocks.filter(b => lineOf(b.line) && !b.pin);
   if (!bs.length) return;
   FROZEN = factory();                         // the splits, once: where the blocks go barely changes them
   try { lay(L, f0, bs); } finally { FROZEN = null; }
@@ -748,20 +824,34 @@ function lay(L, f0, bs) {
   const pack = order => {
     const M = 3, W = f0.w * FOUND - M, D = f0.d * FOUND - M;     // a margin round the floor and between blocks: room for belts
     let floor = 0, x = M, y = M, shelf = 0;
+    // the pinned blocks, where they are: room kept round them
+    const held = L.blocks.filter(b => b.pin && lineOf(b.line)).map(b => ({ floor: b.floor, r: shape(b).box }));
+    const hits = (fl, bx, by, w, d) => held.find(h => h.floor === fl && bx < h.r[0] + h.r[2] + M && h.r[0] < bx + w + M && by < h.r[1] + h.r[3] + M && h.r[1] < by + d + M);
     order.forEach(b => {
       Object.assign(b, { floor, x: 0, y: 0 });
       delete b.cols;                            // as many to a row as fit across the floor (along it, turned), its split's room and all
       b.cols = autoCols(lineOf(b.line), b.count, shape(b).BW, (b.rot || 0) % 2 ? f0.d : f0.w);
       const s = shape(b);
-      if (x > M && x + s.W > W) { x = M; y += shelf + M; shelf = 0; }
-      if (y > M && y + s.D > D) { floor++; x = M; y = M; shelf = 0; }
+      for (let guard = 0; guard < 400; guard++) {
+        if (x > M && x + s.W > W) { x = M; y += shelf + M; shelf = 0; }
+        if (y > M && y + s.D > D) { floor++; x = M; y = M; shelf = 0; }
+        const h = hits(floor, x, y, s.W, s.D);
+        if (!h) break;
+        x = h.r[0] + h.r[2] + M;                // past the pinned one
+        shelf = Math.max(shelf, Math.min(s.D, h.r[1] + h.r[3] - y));
+      }
       Object.assign(b, { floor, x, y });
       x += s.W + M; shelf = Math.max(shelf, s.D);
     });
-    L.floors = Array.from({ length: floor + 1 }, () => ({ ...f0 }));
+    const top = Math.max(floor, ...held.map(h => h.floor));
+    L.floors = Array.from({ length: top + 1 }, (_, i) => ({ ...f0, ...(L.floors[i]?.outside ? { outside: true } : {}) }));
   };
   const snap = () => bs.map(b => ({ b, floor: b.floor, x: b.x, y: b.y, rot: b.rot || 0, cols: b.cols }));
-  const put = sn => { sn.forEach(o => Object.assign(o.b, { floor: o.floor, x: o.x, y: o.y, rot: o.rot, cols: o.cols })); L.floors = Array.from({ length: 1 + Math.max(...sn.map(o => o.floor)) }, () => ({ ...f0 })); };
+  const put = sn => {
+    sn.forEach(o => Object.assign(o.b, { floor: o.floor, x: o.x, y: o.y, rot: o.rot, cols: o.cols }));
+    const top = Math.max(...sn.map(o => o.floor), ...L.blocks.filter(b => b.pin).map(b => b.floor));
+    L.floors = Array.from({ length: 1 + top }, (_, i) => ({ ...f0, ...(L.floors[i]?.outside ? { outside: true } : {}) }));
+  };
   const build = [...bs].sort((a, b) => (rank.get(a.line) ?? 0) - (rank.get(b.line) ?? 0));
   const big = [...bs].sort((a, b) => shape(b).D - shape(a).D);
   let best = null;
@@ -834,7 +924,7 @@ function guideHTML() {
     steps.push(['Belts and pipes', belts]);
     const ups = P0.lifts.filter(l => l.from === fi).map(l => box(`${esc([...l.items].map(itemName).join(' + '))}: ${l.cr.label.replace('belt', 'lift')} ${l.to > l.from ? 'up' : 'down'} to floor ${l.to + 1}, ${num(Math.round(l.rise))} m, at ${Math.round(l.at[0])}, ${Math.round(l.at[1])} m${l.pumps ? ` — ${l.pumps} pump${l.pumps > 1 ? 's' : ''} on its riser` : ''}`));
     if (ups.length) steps.push(['Up and down', ups]);
-    const dk = DK.filter(d => d.floor === fi).map(d => box(`${esc(itemName(d.item))} ${d.side === 'in' ? 'comes in' : 'goes out'} at the ${{ l: 'left', r: 'right', t: 'top', b: 'bottom' }[d.e]} edge, ${num(d.rate)}/min`));
+    const dk = DK.filter(d => d.floor === fi).map(d => box(`${esc(itemName(d.item))} ${d.side === 'in' ? 'comes in' : 'goes out'} at the ${{ l: 'left', r: 'right', t: 'top', b: 'bottom' }[d.e]} edge, ${num(d.rate)}/min: ${station(d).label}`));
     if (dk.length) steps.push(['Docks', dk]);
     const mats = Object.entries(pp.materials).sort((a, b) => b[1] - a[1]).map(([it, a]) => `${esc(itemName(it))} ${num(a)}`).join(' · ');
     return `<section><h2>Floor ${fi + 1} <small>${flr.w} × ${flr.d} foundations${P0.heights[fi] ? `, ${Math.round(P0.fh(fi))} m tall` : ''}</small></h2>${svg}
@@ -893,6 +983,7 @@ export function openFloors() {
   CUR = Math.min(CUR, layout().floors.length - 1);
   fit();
   draw();
+  fetch('/api/blackboard').then(r => r.json()).then(d => { BOARD = d; draw(); }).catch(() => {});   // its routes: how docks are served
 }
 // zoom so every floor fits the width it has (not below 2 px a metre: past that, it scrolls)
 function fit() {
@@ -930,12 +1021,12 @@ const pt = p => `${X(p[0])},${Y(p[1])}`, L = P.L, flr = L.floors[fi];
       ${[...s.lanes, ...s.feeders, ...s.collectors].map(l => `<rect class="fl-lane" x="${X(l.r[0])}" y="${Y(l.r[1])}" width="${l.r[2] * K}" height="${l.r[3] * K}" style="fill:${ic(l.item)}66"/>`).join('')}
       ${s.stubs.map(t => `<line class="fl-stub" x1="${X(t.a[0])}" y1="${Y(t.a[1])}" x2="${X(t.b[0])}" y2="${Y(t.b[1])}" style="stroke:${ic(t.item)}"/>`).join('')}
       ${s.machines.map(mc => `<rect x="${X(mc.r[0])}" y="${Y(mc.r[1])}" width="${mc.r[2] * K}" height="${mc.r[3] * K}" rx="2" style="fill:${c}33;stroke:${c}"/>${
-        mc.r[2] * K > 30 && mc.r[3] * K > 16 ? `<text class="fl-mr" x="${X(mc.r[0] + mc.r[2] / 2)}" y="${Y(mc.r[1] + mc.r[3] / 2) + 3}" text-anchor="middle">${num(perOut)}/m</text>` : ''}`).join('')}
+        mc.r[2] * K > 30 && mc.r[3] * K > 16 ? `<text class="fl-mr" x="${X(mc.r[0] + mc.r[2] / 2)}" y="${Y(mc.r[1] + mc.r[3] / 2) + 3}" text-anchor="middle">${num(perOut * (s.w[mc.i] ?? 1))}/m${Math.abs((s.w[mc.i] ?? 1) * s.clock - 100) > 0.05 ? ` ${num(Math.round((s.w[mc.i] ?? 1) * s.clock * 10) / 10)}%` : ''}</text>` : ''}`).join('')}
       ${s.balancers.map(x => `<rect class="fl-bal" x="${X(x.r[0])}" y="${Y(x.r[1])}" width="${x.r[2] * K}" height="${x.r[3] * K}" rx="2" style="stroke:${ic(x.item)}"><title>${esc(itemName(x.item))} balancer: ${s.bal.ways.map(v => '1→' + v).join(', ')}${s.bal.loop ? `, ${s.bal.loop} looped back by a merger` : ''} — ${s.sizes.length} exact shares</title></rect>`).join('')}
       ${s.feeds.map(x => `<polyline class="fl-feed" points="${x.pts.map(pt).join(' ')}" style="stroke:${ic(x.item)}"><title>${x.loop ? 'The loop: back to the merger at the start' : 'Overhead, from the splitter before it'}</title></polyline>`).join('')}
       ${s.splitters.map(sp => `<rect class="fl-split" x="${X(sp.at[0]) - 4}" y="${Y(sp.at[1]) - 4}" width="8" height="8" transform="rotate(45 ${X(sp.at[0])} ${Y(sp.at[1])})"><title>A splitter of the early split: 1→${sp.ways}</title></rect>`).join('')}
-      <text class="fl-bt" x="${X(s.box[0]) + 4}" y="${Y(s.box[1]) - 4}">${esc(rname(s.f))} · ${b.count} × ${esc(MABBR[s.f.machine] || s.f.machine)}${
-        s.sizes.length > 1 ? ` · split ${sizesTxt(s.sizes)}` : ''}${b.sushi ? ' · sushi in' : ''}${up != null ? ` · 100% at ${secs(up)}` : ''}</text></g>`;
+      <text class="fl-bt" x="${X(s.box[0]) + 4}" y="${Y(s.box[1]) - 4}">${fitLabel(s.box[2] * K, `${b.pin ? '📌 ' : ''}${rname(s.f)} · ${b.count} × ${MABBR[s.f.machine] || s.f.machine}${
+        s.sizes.length > 1 ? ` · split ${sizesTxt(s.sizes)}` : ''}${b.sushi ? ' · sushi in' : ''}${up != null ? ` · 100% at ${secs(up)}` : ''}`)}<title>${esc(rname(s.f))}</title></text></g>`;
   });
   // belts: shared runs, as wide as how many belts they take; mergers and splitters where they join and part
   F.ends.forEach(e => { g += `<line class="fl-end" x1="${X(e.pts[0][0])}" y1="${Y(e.pts[0][1])}" x2="${X(e.pts[1][0])}" y2="${Y(e.pts[1][1])}" style="stroke:${col(e.key, e.item)}"/>`; });
@@ -945,14 +1036,24 @@ const pt = p => `${X(p[0])},${Y(p[1])}`, L = P.L, flr = L.floors[fi];
   });
   F.junctions.forEach(j => { g += `<circle class="fl-j ${j.kind}" cx="${X(j.at[0])}" cy="${Y(j.at[1])}" r="4"><title>${j.kind === 'merge' ? 'A merger: belts of it join here' : 'A splitter: it parts here'}</title></circle>`; });
   F.crossings.forEach(c => { g += `<path class="fl-x" d="M${X(c[0]) - 3} ${Y(c[1]) - 3}L${X(c[0]) + 3} ${Y(c[1]) + 3}M${X(c[0]) + 3} ${Y(c[1]) - 3}L${X(c[0]) - 3} ${Y(c[1]) + 3}"><title>Two belts cross: the smaller goes over — an overpass, two 4 m lifts (in the parts)</title></path>`; });
+  // points you've dragged a belt through: double-click one to let it go
+  Object.entries(L.via || {}).forEach(([k, v]) => { if (v.floor === fi) g += `<circle class="fl-via" data-via="${esc(k)}" cx="${X(v.at[0])}" cy="${Y(v.at[1])}" r="5"><title>Your belt goes through here — double-click to let the planner route it</title></circle>`; });
   // docks on this floor's edges: what comes in, what goes out
   DK.filter(d => d.floor === fi).forEach(d => {
     const w = 30, h = 14, x = X(d.at[0]), y = Y(d.at[1]);
     const [rx, ry] = d.e === 'l' ? [x - w - 2, y - h / 2] : d.e === 'r' ? [x + 2, y - h / 2] : d.e === 't' ? [x - w / 2, y - h - 2] : [x - w / 2, y + 2];
     const short = itemName(d.item).split(/\s+/).map(v => v[0]).join('').slice(0, 3);
-    g += `<g class="fl-dock ${d.side}"><rect x="${rx}" y="${ry}" width="${w}" height="${h}" rx="3" style="stroke:${col(d.item, d.item)}"/>
+    // its station, just outside the edge: the station and its platforms along it
+    const st = station(d), along = st.blocks.reduce((a, s2) => a + s2[0], 0), deep = Math.max(0, ...st.blocks.map(s2 => s2[1]));
+    if (st.blocks.length) {
+      const horiz = d.e === 't' || d.e === 'b', a0 = d.along - along / 2;
+      const [sx, sy, sw, sh2] = horiz ? [X(a0), d.e === 't' ? Y(0) - deep * K - h - 4 : Y(d.at[1]) + h + 4, along * K, deep * K]
+        : [d.e === 'l' ? X(0) - deep * K - w - 4 : X(d.at[0]) + w + 4, Y(a0), deep * K, along * K];
+      g += `<g class="fl-station"><rect x="${sx}" y="${sy}" width="${sw}" height="${sh2}" rx="2"/><text x="${sx + sw / 2}" y="${sy + sh2 / 2 + 4}" text-anchor="middle">${st.kind === 'train' ? '🚂' : '🚚'}</text><title>${esc(itemName(d.item))}: ${st.label}</title></g>`;
+    }
+    g += `<g class="fl-dock ${d.side}" data-dock="${d.side}:${esc(d.item)}"><rect x="${rx}" y="${ry}" width="${w}" height="${h}" rx="3" style="stroke:${col(d.item, d.item)}"/>
       <text x="${rx + w / 2}" y="${ry + 10.5}" text-anchor="middle">${d.side === 'in' ? '→' : '←'}${esc(short)}</text>
-      <title>${esc(itemName(d.item))} ${d.side === 'in' ? 'comes in' : 'goes out'} here, ${num(d.rate)}/min — a train or truck station at this edge, or the belt from one</title></g>`;
+      <title>${esc(itemName(d.item))} ${d.side === 'in' ? 'comes in' : 'goes out'} here, ${num(d.rate)}/min — ${station(d).label}. Click: belt, truck or train</title></g>`;
   });
   return g;
 }
@@ -962,6 +1063,7 @@ function draw() {
   const m = $('fl-modal');
   if (!m?.classList.contains('show')) return;
   if (!lines().length) { $('fl-lines').innerHTML = '<p class="n-hint">Solve first: the plan\'s lines are what you place.</p>'; $('fl-svg').innerHTML = ''; return; }
+  margins();
   P = plan({ route: !DRAG });
   if (!DRAG && factory() !== P.FA) P = plan();   // the routes changed how long items take: the splits again, once
   const L = P.L, FA = P.FA;
@@ -995,7 +1097,7 @@ function draw() {
     }
   });
   const svg = $('fl-svg'), tot = OFF[OFF.length - 1] + L.floors[L.floors.length - 1].w * FOUND, deep = Math.max(...L.floors.map(f => f.d * FOUND));
-  svg.setAttribute('width', 2 * pad + tot * K + 40); svg.setAttribute('height', TOP + deep * K + 30);
+  svg.setAttribute('width', 2 * pad + tot * K + 40); svg.setAttribute('height', TOP + deep * K + 30 + 14 * K);
   svg.innerHTML = g + arcs;
   // the summary
   const H = P.heights.reduce((a, h) => a + (h ? h + BELT_LAYER : BELT_LAYER), 0) - BELT_LAYER;
@@ -1017,7 +1119,8 @@ function draw() {
 
 // Nothing picked: what the whole layout takes to build, besides the machines
 const PNAME = { Conveyor_Splitter: 'Splitters', Conveyor_Merger: 'Mergers', Smart_Splitter: 'Smart Splitters', Programmable_Splitter: 'Programmable Splitters',
-  Pipeline_Pump_Mk1: 'Pipeline Pumps Mk.1', Pipeline_Pump_Mk2: 'Pipeline Pumps Mk.2', Foundation: 'Foundations (8 × 8 m)', Fluid_Buffer: 'Fluid Buffers' };
+  Pipeline_Pump_Mk1: 'Pipeline Pumps Mk.1', Pipeline_Pump_Mk2: 'Pipeline Pumps Mk.2', Train_Station: 'Train Stations', Freight_Platform: 'Freight Platforms',
+  Fluid_Freight_Platform: 'Fluid Freight Platforms', Truck_Station: 'Truck Stations', Foundation: 'Foundations (8 × 8 m)', Fluid_Buffer: 'Fluid Buffers' };
 function partsHTML() {
   if (!P?.parts || !P.sh.size) return '';
   const L = layout(), { rows } = P.parts, done = L.done || {};
@@ -1050,9 +1153,11 @@ function inspector() {
     return;
   }
   const s = shape(SEL), N = f.machines_final, n = SEL.count;
-  const clock = f.layout?.length ? f.layout.map(g => `${g.count} × ${num(g.clock_pct)}%`).join(' + ') : `${num(f.clock_pct ?? 100)}%`;
+  const mixed = (f.layout || []).length > 1, even = evenable(f);
+  const clock = mixed && even ? `${num(Math.round(s.clock * 10) / 10)}% each <span class="n-hint" title="The plan has ${f.layout.map(g => `${g.count} × ${num(g.clock_pct)}%`).join(' + ')}: the same output at one even clock uses less power, and the splits share exactly">(evened)</span>`
+    : f.layout?.length ? f.layout.map(g => `${g.count} × ${num(g.clock_pct)}%`).join(' + ') + (mixed ? ' <span class="n-hint">(the slowest first on its lane)</span>' : '') : `${num(f.clock_pct ?? 100)}%`;
   const rateRows = (o, dir) => Object.entries(o || {}).map(([it, r]) => `<div class="fl-rate"><i class="bs-c" style="background:${itemColor(it, FLUIDS.has(it))}"></i>${dir} ${esc(itemName(it))}
-    <b>${num(r / N)}</b>/min each · <b>${num(r / N * n)}</b> here</div>`).join('');
+    <b>${num(r / N)}</b>/min each · <b>${num(r / N * wsum(SEL))}</b> here</div>`).join('');
   // from empty: when this block is at 100%, the whole factory coming up together
   const FA = factory(), up = FA.done.get(SEL), bud = FA.budget.get(SEL);
   const upHTML = up == null ? '' : `<div class="fl-mf">From empty, with what feeds it coming up too: at 100% after <b>${secs(up)}</b>${
@@ -1079,7 +1184,7 @@ function inspector() {
   }).join('');
   // outputs: the collector's belt, how mergers share it, byproducts
   const outHTML = s.outs.map((it, j) => {
-    const r = f.outputs[it] / N * n, cr = carrier(it, r), pct = r / (cr.cap || Infinity) * 100;
+    const r = f.outputs[it] / N * wsum(SEL), cr = carrier(it, r), pct = r / (cr.cap || Infinity) * 100;
     const taken = lines().some(g => g !== f && (g.inputs || {})[it] > 0);
     return `<div class="fl-mf"><b>${esc(itemName(it))}</b> out ${num(r)}/min on ${cr.label}${cr.n > 1 ? ` — split the collector: ${cr.n} ${cr.fluid ? 'pipes' : 'belts'}` : ` (${Math.round(pct)}% of it)`}.
       ${cr.fluid ? (cr.n === 1 && pct > 99.9 ? 'A full pipe: any hold-up downstream stops the machines at once.' : 'The machines push into it; it holds them back only once full.')
@@ -1088,7 +1193,7 @@ function inspector() {
       ${j > 0 && !taken ? '<span class="n-warn">A byproduct nothing here takes: send it OUT (a sink or storage) — backed up, it stops the machines.</span>' : ''}</div>`;
   }).join('');
   // sushi or dedicated
-  const solids = s.ins.filter(it => !FLUIDS.has(it)), tot = solids.reduce((a, it) => a + f.inputs[it] / N * n, 0), crT = solids.length ? carrier(solids[0], tot) : null;
+  const solids = s.ins.filter(it => !FLUIDS.has(it)), tot = solids.reduce((a, it) => a + f.inputs[it] / N * wsum(SEL), 0), crT = solids.length ? carrier(solids[0], tot) : null;
   const sushiHTML = solids.length < 2 ? '' : crT.n === 1
     ? `<div class="fl-mf"><b>Sushi or dedicated?</b> Its ${solids.length} items together are ${num(tot)}/min — one ${crT.label}.
         ${SEL.sushi ? 'On one sushi belt: at the block a <b>Programmable Splitter</b> sorts each item onto its lane; end each lane with a <b>Smart Splitter</b> (Overflow → an AWESOME Sink) so one item backing up can\'t stall the belt.'
@@ -1103,13 +1208,15 @@ function inspector() {
     <label class="fl-in">Machines <input type="number" id="fl-n" min="1" max="${N}" value="${n}"/> of ${N}</label>
     <label class="fl-in">To a row <input type="number" id="fl-c" min="1" value="${s.cols}"/></label>
     ${splitHTML}${mfHTML}${outHTML}${sushiHTML}
-    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px"><button class="bsm" id="fl-rot" title="A quarter turn (R)">⟳ Turn</button>
+    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px"><button class="bsm ${SEL.pin ? 'act' : ''}" id="fl-pin" title="Pinned: Tidy leaves it where it is and lays the rest round it (P)">📌 ${SEL.pin ? 'Pinned' : 'Pin'}</button>
+      <button class="bsm" id="fl-rot" title="A quarter turn (R)">⟳ Turn</button>
       <select id="fl-mv">${L.floors.map((_, i) => `<option value="${i}" ${i === SEL.floor ? 'selected' : ''}>Floor ${i + 1}</option>`).join('')}</select>
       <button class="bsm dan" id="fl-del" title="Take it off (Delete)">Remove</button></div>`;
   $('fl-n').addEventListener('change', e => { SEL.count = Math.max(1, Math.min(N, +e.target.value || 1)); changed(); });
   $('fl-c').addEventListener('change', e => { SEL.cols = Math.max(1, +e.target.value || 1); changed(); });
   $('fl-sushi')?.addEventListener('change', e => { SEL.sushi = e.target.checked; changed(); });
   $('fl-rot').addEventListener('click', () => { SEL.rot = ((SEL.rot || 0) + 1) % 4; changed(); });
+  $('fl-pin').addEventListener('click', () => { if (SEL.pin) delete SEL.pin; else SEL.pin = true; changed(); });
   $('fl-mv').addEventListener('change', e => { SEL.floor = +e.target.value; CUR = SEL.floor; changed(); });
   $('fl-del').addEventListener('click', () => { L.blocks.splice(L.blocks.indexOf(SEL), 1); SEL = null; changed(); });
 }
@@ -1172,8 +1279,7 @@ function wire(m) {
     if (!bt) return;
     const L = layout(), S = +bt.dataset.s;
     L.floors.forEach(f => { f.w = S; f.d = S; });
-    L.blocks.forEach(b => { if (lineOf(b.line)) b.count = 0; });
-    L.blocks = L.blocks.filter(b => b.count > 0 || !lineOf(b.line));     // one block a line again, then Tidy
+    L.blocks = L.blocks.filter(b => b.pin || !lineOf(b.line));          // one block a line again (pinned ones stay), then Tidy
     tidy(); SEL = null; fit(); changed();
   });
   $('fl-tidy').addEventListener('click', () => {
@@ -1212,6 +1318,41 @@ function wire(m) {
   // a block: click picks it, drag moves it (1 m steps)
   // a block: click picks it, drag moves it (1 m steps) — onto another floor too; a floor: click picks it
   $('fl-svg').addEventListener('mousedown', e => {
+    const dk = e.target.closest('[data-dock]');
+    if (dk) {                                   // a dock: belt → truck → train → belt (a fluid: pipe ⇄ train)
+      const L = layout(), k = dk.dataset.dock, it = k.slice(k.indexOf(':') + 1), fluid = FLUIDS.has(it);
+      const d = [...new Set(links().map(n => n.dock).filter(Boolean))].find(x => `${x.side}:${x.item}` === k);
+      const order = fluid ? ['belt', 'train'] : ['belt', 'truck', 'train'], now = d ? station(d).kind : 'belt';
+      L.docks = L.docks || {};
+      L.docks[k] = order[(order.indexOf(now) + 1) % order.length];
+      changed();
+      return;
+    }
+    // a belt: drag it through a point; a lift: drag it to a spot
+    const run = e.target.closest('[data-r]'), lift = e.target.closest('.fl-lift[data-l]');
+    if ((run || lift) && P) {
+      e.preventDefault();
+      const r = run ? (([fi, i]) => ({ fi: +fi, r: P.floors[+fi]?.runs[+i] }))(run.dataset.r.split(':')) : null, l = lift ? P.lifts[+lift.dataset.l] : null;
+      let to = null;
+      const mv = ev => {
+        const [gx, y] = at(ev), [fi, x] = floorAt(gx);
+        to = { fi, at: [Math.round(x) + 0.5, Math.round(y) + 0.5] };
+        $('fl-tip').style.display = 'none';
+        let m = $('fl-ghost');
+        if (!m) { m = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); m.id = 'fl-ghost'; m.setAttribute('r', 6); m.setAttribute('class', 'fl-via'); $('fl-svg').appendChild(m); }
+        m.setAttribute('cx', PADX + (offsets()[fi] + to.at[0]) * K); m.setAttribute('cy', TOP + to.at[1] * K);
+      };
+      const done = () => {
+        window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', done);
+        $('fl-ghost')?.remove();
+        if (!to) return;
+        const L = layout();
+        if (r?.r && to.fi === r.fi) { L.via = L.via || {}; r.r.legs.forEach(pt => { L.via[viaKey(pt)] = { floor: to.fi, at: to.at }; }); changed(); }
+        else if (l && to.fi >= Math.min(l.from, l.to) && to.fi <= Math.max(l.from, l.to)) { L.lift_at = L.lift_at || {}; L.lift_at[`${l.key}|${l.from}|${l.to}`] = to.at; changed(); }
+      };
+      window.addEventListener('mousemove', mv); window.addEventListener('mouseup', done);
+      return;
+    }
     const g = e.target.closest('[data-b]');
     if (!g) {
       const f = e.target.closest('[data-f]');
@@ -1239,6 +1380,13 @@ function wire(m) {
     };
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
   });
+  // a point you dragged a belt through: double-click to let it go
+  $('fl-svg').addEventListener('dblclick', e => {
+    const v = e.target.closest('[data-via]');
+    if (!v) return;
+    delete layout().via[v.dataset.via];
+    changed();
+  });
   view.addEventListener('wheel', e => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
@@ -1262,6 +1410,7 @@ function wire(m) {
     if (!m.classList.contains('show') || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || !SEL) return;
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); layout().blocks.splice(layout().blocks.indexOf(SEL), 1); SEL = null; changed(); }
     else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); SEL.rot = ((SEL.rot || 0) + 1) % 4; changed(); }
+    else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); if (SEL.pin) delete SEL.pin; else SEL.pin = true; changed(); }
     else if (e.key.startsWith('Arrow')) {
       e.preventDefault();
       const d = e.shiftKey ? FOUND : 1;

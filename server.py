@@ -120,6 +120,7 @@ def _build_boot_bytes():
         "transport":    network.TRANSPORT,
         "fluids":       sorted(network.FLUIDS),
         "machine_size": {m: v.get("size_m") for m, v in MACHINE_META.items() if v.get("size_m")},
+        "head_lift":    {m: v["head_lift_m"] for m, v in MACHINE_META.items() if v.get("head_lift_m")},
         "stacks":       network.STACK,
         "logistics":    _logistics(),           # belts, lifts, pipes, splitters, pumps: what they take to build, how fast belts run
     }, default=str).encode()
@@ -214,6 +215,7 @@ def _clean_layout(v):
                        "count": int(max(1, _num(b.get("count"), 1, 1))),
                        **({"cols": int(max(1, _num(b.get("cols"), 1, 1)))} if b.get("cols") is not None else {}),
                        **({"sushi": True} if b.get("sushi") is True else {}),
+                       **({"pin": True} if b.get("pin") is True else {}),       # Tidy leaves it where it is
                        "rot": int(_num(b.get("rot"), 0, 0)) % 4})
     out = {"floors": floors, "blocks": blocks[:500]}
     parts = v.get("parts")                       # what the layout takes to build besides the machines
@@ -228,6 +230,23 @@ def _clean_layout(v):
                 rows[k] = {"n": round(_num(r.get("n"), 0, 0), 1), "cost": cost}
         if rows:
             out["parts"]["rows"] = rows
+    pt = lambda a: isinstance(a, list) and len(a) == 2 and all(isinstance(c, (int, float)) for c in a)
+    lift_at = v.get("lift_at")                     # where you've put a lift: [x, y] m
+    if isinstance(lift_at, dict):
+        la = {k: [round(float(a[0]), 1), round(float(a[1]), 1)] for k, a in list(lift_at.items())[:100] if isinstance(k, str) and len(k) <= 120 and pt(a)}
+        if la:
+            out["lift_at"] = la
+    via = v.get("via")                             # points you've dragged a belt through
+    if isinstance(via, dict):
+        vv = {k: {"floor": int(_num(x.get("floor"), 0, 0)), "at": [round(float(x["at"][0]), 1), round(float(x["at"][1]), 1)]}
+              for k, x in list(via.items())[:200] if isinstance(k, str) and len(k) <= 160 and isinstance(x, dict) and pt(x.get("at"))}
+        if vv:
+            out["via"] = vv
+    docks = v.get("docks")                         # what stands at each dock: belt, truck or train
+    if isinstance(docks, dict):
+        dk = {k: x for k, x in list(docks.items())[:60] if isinstance(k, str) and len(k) <= 80 and x in ("belt", "truck", "train")}
+        if dk:
+            out["docks"] = dk
     done = v.get("done")                           # the parts you've ticked as built
     if isinstance(done, dict):
         d = {k: True for k, x in list(done.items())[:60] if isinstance(k, str) and len(k) <= 40 and x is True}

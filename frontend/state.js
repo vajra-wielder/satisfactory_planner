@@ -78,6 +78,7 @@ export let MACHINE_SIZE = {};
 // Items per stack (100 when not listed)
 export let STACKS = {};
 export let LOGISTICS = {};
+export let HEAD_LIFT = {};             // how far a machine's fluid output climbs with no pump
 export const setLogistics = v => { LOGISTICS = v || {}; };
 export function setExtractors(b) {
   EXTRACTORS = b.extractors || {}; PURITY = b.purity || {};
@@ -89,6 +90,7 @@ export function setExtractors(b) {
   if (b.machine_size) MACHINE_SIZE = b.machine_size;
   if (b.stacks) STACKS = b.stacks;
   if (b.logistics) LOGISTICS = b.logistics;
+  if (b.head_lift) HEAD_LIFT = b.head_lift;
 }
 /** The milestone or research that unlocks a recipe, if it's one you haven't done (null: you can use it). */
 export function lockedBy(key) {

@@ -483,8 +483,8 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
     const sizes = groupSizes(n, k);
     let worst = 0;
     for (const x of inputs) {
-      const needs = Array(n).fill(x.per);
-      worst = Math.max(worst, simulateFill(groupTree(needs, sizes).node, x.per * n, { ...opts, max, hold: x.hold }).t);
+      const needs = x.needs || Array(n).fill(x.per);                // each machine's, at its clock
+      worst = Math.max(worst, simulateFill(groupTree(needs, sizes).node, needs.reduce((a, v) => a + v, 0), { ...opts, max, hold: x.hold }).t);
       if (worst === Infinity) break;
     }
     return worst;
@@ -522,7 +522,8 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
  *  they carry (`cap` /min). What the block downstream can't take backs up into
  *  the output slots, and a machine whose output slot is full stops.
  *  blocks: [{n, ins: [{item, per, hold, sizes, fluid}], outs: {item: per a
- *  machine /min}, outHold: {item: a slot}}]; feeds: [{to (a block's index, or
+ *  machine /min}, outHold: {item: a slot}, w: [each machine's clock against
+ *  the average — 1 each if left out]}]; feeds: [{to (a block's index, or
  *  -1: away — a sink, storage, OUT), item, from (a block's index, or -1: from
  *  outside at `rate` /min), share (of what `from` makes of it), delay, cap}].
  *  → {t: s until every machine runs at 100% for good, done: [s per block]} */
@@ -531,7 +532,7 @@ export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle 
     const ins = b.ins.map(x => {
       // a pipe manifold shares evenly among the machines that can still take (a slot each, `hold` m³);
       // a belt one, from the front, through its split
-      const needs = Array(b.n).fill(x.per), sizes = x.sizes || [b.n];
+      const w = b.w || Array(b.n).fill(1), needs = w.map(v => x.per * v), sizes = x.sizes || [b.n];
       const tree = x.fluid ? (b.n > 1 ? { s: needs.map(m => ({ m })) } : { m: x.per })
         : sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs), leaves = [];
       const walk = nd => { if (nd.m != null) { nd._b = 0; nd._in = 0; leaves.push(nd); } else nd.s.forEach(walk); };
@@ -539,7 +540,7 @@ export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle 
       return { ...x, tree, leaves };
     });
     const ob = Object.fromEntries(Object.keys(b.outs).map(it => [it, 0]));
-    return { ...b, ins, ob, last: 0 };
+    return { ...b, ins, ob, last: 0, w: b.w || Array(b.n).fill(1) };
   });
   // each way down a belt: what's on it, arriving after its delay
   const F = feeds.map(f => ({ ...f, steps: Math.max(0, Math.round((f.delay || 0) / dt)), ring: [], cap: f.cap ?? Infinity }));
@@ -568,13 +569,13 @@ export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle 
       });
       // 3. as far as the output slots have room
       Object.entries(b.outs).forEach(([it, per]) => {
-        const room = (b.outHold?.[it] ?? 100) * b.n - b.ob[it], full = per * b.n / 60 * dt;
+        const room = (b.outHold?.[it] ?? 100) * b.n - b.ob[it], full = per * b.w.reduce((a, v) => a + v, 0) / 60 * dt;
         if (full > 0) { const r = Math.max(0, room / full); for (let i = 0; i < b.n; i++) run[i] = Math.min(run[i], r); }
       });
       let short = false;
       for (let i = 0; i < b.n; i++) { run[i] = Math.max(0, Math.min(1, run[i])); if (run[i] < 1 - 1e-6) short = true; }
       b.ins.forEach(x => x.leaves.forEach((l, i) => { l._b = Math.min(x.hold, l._b + l._in * dt - run[i] * l.m / 60 * dt); }));
-      const tot = run.reduce((a, r) => a + r, 0);
+      const tot = run.reduce((a, r, i) => a + r * b.w[i], 0);          // what it makes: each machine at its clock
       Object.entries(b.outs).forEach(([it, per]) => { b.ob[it] += per * tot / 60 * dt; });
       if (short) b.last = t + dt;
     });

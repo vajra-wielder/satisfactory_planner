@@ -10,6 +10,7 @@ machine_meta:
       Rotor: 4
       Cable: 10
   Blender:
+    head_lift_m: 10          # a fluid it puts out climbs this far with no pump (game data)
     size_m: [18, 16, 15]
     base_power_mw: 75.0
     sloop_slots: 4
@@ -59,6 +60,7 @@ machine_meta:
       Encased_Industrial_Beam: 20
       Cable: 60
   Packager:
+    head_lift_m: 10          # a fluid it puts out climbs this far with no pump (game data)
     size_m: [8, 8, 12]
     base_power_mw: 10.0
     sloop_slots: 0
@@ -87,6 +89,7 @@ machine_meta:
       Time_Crystal: 50
       Ficsite_Trigon: 100
   Refinery:
+    head_lift_m: 10          # a fluid it puts out climbs this far with no pump (game data)
     size_m: [10, 20, 31]
     base_power_mw: 30.0
     sloop_slots: 2
@@ -2995,6 +2998,12 @@ logistics:
     Pipeline_Pump_Mk2: {cost: {Heavy_Modular_Frame: 1, Motor: 2, Plastic: 10}, power_mw: 8, head_m: 50}
     Fluid_Buffer: {cost: {Copper_Sheet: 10, Modular_Frame: 5}, m3: 400}
     Foundation: {cost: {Concrete: 5}, size_m: [8, 8, 1]}
+    # at a dock: a station for what comes in or goes out by train or truck (size_m: along the edge,
+    # out from it — approximate); a freight platform loads or unloads two belts (two pipes)
+    Train_Station: {cost: {Encased_Industrial_Beam: 10, Plastic: 50, Concrete: 50, Wire: 200}, size_m: [16, 10]}
+    Freight_Platform: {cost: {Motor: 5, Encased_Industrial_Beam: 10, Plastic: 25, Concrete: 50, Wire: 100}, size_m: [16, 10]}
+    Fluid_Freight_Platform: {cost: {Motor: 5, Encased_Industrial_Beam: 10, Plastic: 25, Concrete: 50, Wire: 100}, size_m: [16, 10]}
+    Truck_Station: {cost: {Modular_Frame: 15, Rotor: 20, Cable: 50}, size_m: [16, 12], stacks_per_min: 120}
 # Items per stack (game data); fluids travel in fluid cars or packaged.
 # Items not listed stack to 100.
 stack_sizes:

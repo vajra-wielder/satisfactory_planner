@@ -240,8 +240,13 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   input has its own lane in front of a row, fed by a feeder up the block's
   left side; each output its own lane behind, into a collector down the
   right; a stub from every port to its lane. Drag a block about in 1 m steps
-  (arrows; Shift: a foundation) or onto another floor, turn it (R), set how
-  many machines it holds and how many to a row, or remove it (Delete). Click
+  (arrows; Shift: a foundation) or onto another floor, turn it (R), pin it
+  (P: Tidy lays the rest round it), set how many machines it holds and how
+  many to a row, or remove it (Delete). A line with machines at different
+  clocks runs them at one even clock when it can (no power shards or
+  somersloops: the same output for less power, and exact splits) — else
+  each machine at its own clock, the slowest first on its lane, where a
+  manifold fills soonest. Click
   a floor (or its tab) to set its size. Auto-lay the rest places what isn't
   placed; Tidy lays everything out again — blocks too deep for a floor split
   across floors, packed in shelves with room for belts, in a few orders,
@@ -284,19 +289,26 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   round the rest, kept if it crosses less; a crossing left is an overpass —
   the smaller belt up 4 m and down again, its lifts in the parts list. To
   another floor a belt rises in a lift at a spot free on every floor it
-  passes; lifts of one item from one spot are one riser tapped at each floor
+  passes; lifts of one item from one spot are one riser tapped at each floor.
+  Drag a lift to where you want it, or drag a belt to make it go through a
+  point (double-click the point to let it go): the rest routes round them
 - Docks: each item that comes in, and each that goes out, has its own dock on
   the edge of a floor that opens to the outside (floor 1, or tick Outside
   edges on the floors that do) — on the floor nearest what takes or makes it,
-  at the edge nearest them: where a train or truck station, or the belt from
-  one, meets the factory
+  at the edge nearest them. Click a dock for a truck station or a train
+  station (freight platforms by how much it moves — two belts or pipes a
+  platform), drawn just outside the edge and counted in the parts; by
+  default how the Blackboard's route brings it, with the trucks or freight
+  cars that route needs
 - Build guide: floor by floor from the ground up, each floor's drawing and
   its steps in order — foundations, machines, the splits and manifolds,
   belts and pipes (with junctions and overpasses), lifts and pumps up from
   it, docks — each with a box to tick, and what the floor takes besides the
   machines. Opens in its own window, to print or keep beside the game
 - Pipes and power: in the start-up, a fluid fills each machine's slot (50 m³)
-  from a pipe manifold that shares evenly. A pipe going up gets a pump for each head lift it climbs
+  from a pipe manifold that shares evenly. A pipe going up climbs the head
+  lift of what puts it out for free (a refinery, blender or packager, or an
+  extractor on the factory's own nodes: 10 m), then gets a pump for each head lift it climbs
   (Mk.1 20 m, Mk.2 50 m), one riser's worth; a block with a fluid input is
   told to start from a Fluid Buffer. Each block has its megawatts; up top,
   the whole layout's, pumps included

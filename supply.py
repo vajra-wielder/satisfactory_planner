@@ -617,6 +617,8 @@ LOGI_RECIPES = {
     "Programmable_Splitter": "Recipe_ConveyorAttachmentSplitterProgrammable_C",
     "Pipeline_Pump_Mk1": "Recipe_PipelinePump_C", "Pipeline_Pump_Mk2": "Recipe_PipelinePumpMK2_C",
     "Fluid_Buffer": "Recipe_PipeStorageTank_C", "Foundation": "Recipe_Foundation_8x1_01_C",
+    "Train_Station": "Recipe_TrainStation_C", "Freight_Platform": "Recipe_TrainDockingStation_C",
+    "Fluid_Freight_Platform": "Recipe_TrainDockingStationLiquid_C", "Truck_Station": "Recipe_TruckStation_C",
 }
 _DESC = re.compile(r"Desc_([A-Za-z0-9_]+?)_C\b")
 

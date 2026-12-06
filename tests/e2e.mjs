@@ -1525,9 +1525,23 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       assert.doesNotMatch(tidy, /not placed|off the floor/, tidy);
       // what comes in and what goes out: a dock each, on the edge of a floor open to the outside
       assert.ok(await page.locator('#fl-svg .fl-dock.in').count() > 0 && await page.locator('#fl-svg .fl-dock.out').count() > 0, 'docks');
+      // a dock: click for a truck station, again for a train station with its freight platform
+      const dock = page.locator('#fl-svg [data-dock^="in:"]').first();
+      await dock.dispatchEvent('mousedown', { bubbles: true }); await sleep(300);
+      await page.locator('#fl-svg [data-dock^="in:"]').first().dispatchEvent('mousedown', { bubbles: true }); await sleep(300);
+      assert.match((await page.locator('#fl-svg .fl-station title').allTextContents()).join(' '), /a train station, \d+ freight platform/);
+      // pin a block (P): Tidy leaves it where it is
+      const bb = page.locator('#fl-svg .fl-b .fl-bb').first();
+      await bb.dispatchEvent('mousedown', { bubbles: true }); await bb.dispatchEvent('mouseup', { bubbles: true }); await sleep(200);
+      await page.keyboard.press('p'); await sleep(300);
+      assert.match(await page.locator('#fl-pin').innerText(), /Pinned/);
+      await page.click('#fl-tidy');
+      await page.waitForFunction(() => document.getElementById('fl-tidy').textContent === 'Tidy', null, { timeout: 60000 }); await sleep(300);
+      assert.match(await page.locator('#fl-svg').innerHTML(), /📌/);
       // nothing picked: what it takes to build besides the machines
+      await page.locator('#fl-svg .fl-floor').first().dispatchEvent('mousedown', { bubbles: true }); await sleep(300);
       const parts = await page.locator('#fl-insp').innerText();
-      assert.match(parts, /To build, besides the machines[\s\S]*Belt Mk\.\d[\s\S]*Foundations[\s\S]*Concrete/, parts);
+      assert.match(parts, /To build, besides the machines[\s\S]*Belt Mk\.\d[\s\S]*Foundations[\s\S]*Freight Platforms[\s\S]*Train Stations[\s\S]*Concrete/, parts);
       // the save's splitter counts by itself; a tick says the foundations are down
       assert.match(parts, /Splitters\s*(1\/)?\d+\s*\(save\)/, parts);
       await page.locator('#fl-insp [data-done="Foundation"]').check(); await sleep(300);
@@ -1548,6 +1562,8 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       assert.equal(fl.fill_limit, 1);
       assert.ok(fl.parts && fl.parts.materials.Concrete > 0, JSON.stringify(fl.parts));   // the build sheet counts it
       assert.deepEqual(fl.done, { Foundation: true });
+      assert.ok(fl.blocks.some(b => b.pin === true), 'a pinned block');
+      assert.ok(Object.values(fl.docks || {}).includes('train'), JSON.stringify(fl.docks));
       assert.ok(fl.parts.rows.Foundation.n > 0, 'each part as a row: how many, what one takes');
     });
 

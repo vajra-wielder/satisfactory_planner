@@ -236,3 +236,22 @@ test('fluids fill their slots too: a pipe manifold shares evenly, a slot (50 m³
   // short: never
   assert.equal(simulateFactory([ref], [{ ...feeds[0], rate: 100 }, feeds[1]], { max: 300 }).t, Infinity);
 });
+
+test('each machine at its own clock: what it takes and makes, and the slow one last', () => {
+  // 3 smelters at 100% and one at 40% (of the average 85%): they make what their clocks say
+  const w = [100, 100, 100, 40].map(c => c / 85);
+  const smelt = { n: 4, w, ins: [{ item: 'ore', per: 25.5, hold: 100, sizes: [1, 1, 1, 1] }], outs: { ingot: 25.5 }, outHold: { ingot: 100 } };
+  const ore = 25.5 * 4;
+  const r = simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: ore }, { to: -1, item: 'ingot', from: 0, share: 1 }]);
+  assert.ok(Number.isFinite(r.t), JSON.stringify(r));
+  // a manifold: the slow one first fills sooner — it banks its stack quickly and lets the rest through
+  const needs = w.map(v => 25.5 * v);
+  const last = simulateFill(manifoldTree(needs), ore, { hold: 100, dt: 1 }).t;
+  const first = simulateFill(manifoldTree([...needs].reverse()), ore, { hold: 100, dt: 1 }).t;
+  assert.ok(first < last, `slow one first ${first} s < last ${last} s`);
+  // equal shares can't be exact on unequal machines: a split per machine takes minutes, not none —
+  // so a line that can, runs its machines at one even clock
+  const p = planGroups(4, [{ per: 25.5, hold: 100, needs }], 60, 1, { dt: 1 });
+  assert.ok(!(p.t <= 60), JSON.stringify(p));
+  assert.equal(planGroups(4, [{ per: 25.5, hold: 100 }], 0, 1, { dt: 1 }).t, 0, 'even: exact at once');
+});
