@@ -49,8 +49,6 @@ export const BUILT = { p: null, key: null };
 export function setResult(r) { RESULT = r; }
 
 // Solve request counter — incremented on each solve dispatch.
-// The .then() handler checks its captured ID against the current one
-// and discards the result if a newer solve has been fired in the meantime.
 export let solveSeq = 0;
 export function nextSolveSeq() { return ++solveSeq; }
 
@@ -147,7 +145,6 @@ export function itemName(key) {
 
 // ── Unlocked alternate recipes ────────────────────────────
 // Permanent hard-drive unlocks — persisted server-side in unlocked_alts.yaml.
-// Populated from /api/unlocked-alts on boot and after any save.
 export let UNLOCKED_ALTS = new Set();
 export function setUnlockedAlts(keys) {
   UNLOCKED_ALTS = new Set(keys || []);
@@ -171,7 +168,7 @@ export const ALL_MACHINES = MTIERS.flatMap(t => t.ms);
 
 // ══════════════════════════════════════════════════════════
 // THE SERVER
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 /**
  * Calls to the backend server.
  */

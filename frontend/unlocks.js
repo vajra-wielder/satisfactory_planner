@@ -8,7 +8,7 @@
  *   - ALT_TREE (fully hardcoded, computed offline)
  */
 import { SC, RECIPES, mCol, MABBR, itemName, MTIERS, ALL_MACHINES, MINER_TIERS, PROGRESS, TRANSPORT, UNLOCKED_ALTS, isUnlocked, toggleUnlocked, setUnlockedAlts as setStateAlts, UNLOCKS, saveProgress, RESULT, saveUnlockedAlts, fetchUnlockedAlts, unlockName } from './state.js';
-import { setBadge, dockTab } from './nav.js';
+import { setBadge, dockTab } from './ui.js';
 
 // ── Unlock state: the one list, in state.js — this window, the Alternates
 // tab's Unlock ticked and reading a save all change the same set ─
@@ -20,7 +20,7 @@ const _isUnlocked = isUnlocked, _toggleUnlocked = toggleUnlocked;
 
 // ══════════════════════════════════════════════════════════
 // MACHINES PANEL
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 export function renderMachines() {
   const p  = document.getElementById('machpanel');
@@ -74,9 +74,7 @@ export function renderMachines() {
 
 // ── Progress: the tier you've reached and its sub-tiers, and MAM research ──
 // Only milestones and research that unlock a recipe or machine are listed
-// (the rest don't change a plan). Picking a tier counts every sub-tier below
-// it done and shows its own to tick; the machines follow. Not set: everything
-// is allowed, as before.
+// (the rest don't change a plan).
 function renderProgress(p) {
   const S = UNLOCKS.schematics, used = new Set([...Object.values(UNLOCKS.recipes), ...Object.values(UNLOCKS.machines)]);
   const ids = Object.keys(S).filter(id => used.has(id));
@@ -220,17 +218,7 @@ export function updMachBadge() {
 
 // ══════════════════════════════════════════════════════════
 // ALTERNATES PANEL — 3-level: Family > Item > Recipes
-//
-// Groupings computed offline by tracing basic-recipe raw-ore
-// costs recursively for every alternate's primary output.
-// Family = dominant raw resource (Iron/Copper/Caterium/Steel/
-// Oil/Sulfur/Quartz/Aluminum/Uranium/SAM/Limestone).
-// Steel = items with significant Coal+Iron co-dominance.
-// Caterium Ingot is stored as Gold_Ingot in game data —
-// display name is corrected in state.js buildItemDisplay().
-//
-// Each entry: { key, display, machine }  — all baked in.
-// ══════════════════════════════════════════════════════════
+// …
 
 const ALT_TREE = {
   'Iron': {
@@ -499,7 +487,7 @@ const ALT_TREE = {
 
 // ══════════════════════════════════════════════════════════
 // MANAGE UNLOCKED ALTS MODAL
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 function _buildUnlockedModal() {
   const modal = document.createElement('div');
@@ -690,17 +678,9 @@ export function closeUnlockedModal() {
 
 // ══════════════════════════════════════════════════════════
 // THE ALTERNATES TAB
-// ══════════════════════════════════════════════════════════
-/**
- * The Alternates tab: alternates worth unlocking, and how the
- * solver pruned the recipes.
- *
- * After each solve the server works out the best plan with every alternate
- * you haven't unlocked (solver.suggest_alts) and lists the ones it uses, in
- * the order to unlock them: each with what it adds on top of those above —
- * output, and the resources and space of the plan a solve then makes. Tick the ones to use
- * in this factory, untick the ones you don't want, then Solve — or unlock the
- * ticked ones (you found their hard drives): then every factory has them.
+// ══════════════════════════════════════════════════════════…
+/** The Alternates tab: alternates worth unlocking, and how the
+ *  solver pruned the recipes.
  */
 const $ = id => document.getElementById(id);
 const name = k => (RECIPES[k]?.display || k).replace(/^Alternate:\s*/i, '');
@@ -708,7 +688,7 @@ const pct = v => `${v >= 10 ? v.toFixed(0) : v.toFixed(1)}%`;
 
 // What a set of gains says, shortest first: "+106% output · +4,239 space" —
 // each the plan a solve makes with them against today's; what gets worse
-// (more space for more output) in amber
+// (more space for more output) in amber…
 export function gainText(g, html = true) {
   if (!g) return '';
   const span = (t, c) => (html ? `<span style="color:${c}">${t}</span>` : t);
@@ -814,8 +794,7 @@ function draw(onChange) {
 
 // Every alternate you haven't unlocked, by what it adds to all your saved
 // factories as they are — each on its own, so the first is the hard drive
-// worth most across the lot
-// (the server keeps the answer until a factory, the unlocks or progress change)
+// worth most across the lot…
 let ALL_SEQ = 0, ALL_OPEN = false;
 function drawEverywhere() {
   const el = $('alts-all');
@@ -875,11 +854,9 @@ function drawPrune() {
 
 // ══════════════════════════════════════════════════════════
 // READING A SAVE
-// ══════════════════════════════════════════════════════════
-/**
- * Read a game save: the nodes it mines (marked on the maps)
- * and what it has unlocked. The unlocks are shown against the planner's own
- * (alternates, machines, miner, belt); one click makes them match.
+// ══════════════════════════════════════════════════════════…
+/** Read a game save: the nodes it mines (marked on the maps)
+ *  and what it has unlocked.
  */
 const sname = k => (RECIPES[k]?.display || k.replace(/_/g, ' ')).replace(/^Alternate:\s*/, '');
 const tier = t => t.replace('Mk', 'Mk.');

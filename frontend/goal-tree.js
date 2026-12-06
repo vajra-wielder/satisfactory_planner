@@ -325,7 +325,7 @@ function place(pop, t) {
 
 // Goals that go together on one part: maximize it, and keep at least (a
 // floor, so the weights can't trade it away to nothing) or at most some of it;
-// or make exactly so much — that one alone
+// or make exactly so much — that one alone…
 const GOALS = [['obj', 'Maximize', 'weight', 'how much it counts against the other maximized parts'],
   ['min', 'At least', '/min', 'a floor: never less than this'], ['max', 'At most', '/min', 'a cap: never more than this'],
   ['must', 'Exactly', '/min', 'this much, no more, no less — on its own']];

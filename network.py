@@ -65,8 +65,7 @@ def _allowed(sc: Scenario, recipes: Dict[str, Recipe], own: Dict[str, float]) ->
 
 def _unit_cost(item: str, route: dict) -> Optional[float]:
     """What 1 item (or m³) per minute costs on this route: the vehicles (or
-    freight cars) it keeps busy — one load per round trip. None = this route
-    can't carry it (fluids by truck, tractor or drone, unpackaged)."""
+    freight cars) it keeps busy — one load per round trip."""
     mode, trip = route.get("mode", "train"), max(float(route.get("trip_min") or 1.0), 0.05)
     fluid = item in FLUIDS
     v = VEHICLES.get(mode) or VEHICLES["train"]
@@ -223,11 +222,7 @@ def _now_goal(x: dict) -> float:
 def _grow(m: "_Net", sites: List[dict], floor=None) -> Optional[float]:
     """Raise every goal together: the largest t with each goal item of every
     factory (each on its own — a factory after Power and Computers keeps its
-    Computers) made at least t × what it makes now, so none is traded for
-    another; then — t held — the most of every one on top, each as a share of
-    its own. Returns t, or None when nothing has a goal to grow.
-    floor: {(factory, item): /min} — instead of t, each goal item at least that
-    (comparing an option: no goal below what it is anyway)."""
+    Computers) made at least t × what it makes now, so none is traded for…"""
     # (a goal it makes none of yet — a new factory waiting on its imports — grows
     # from nothing, each per minute counted as one)
     items = [(x["key"], it, _made_now(x).get(it, 0.0)) for x in sites for it in x["scenario"].objective]
@@ -263,11 +258,7 @@ def plan_network(sites: List[dict], routes: List[dict], recipes: Dict[str, Recip
                  allow=None, nearby=None, headroom: bool = True, floor=None) -> dict:
     """sites: [{key, name, scenario: Scenario, held: {item: rate},
     own: {recipe: machine-equivalents}, own_draw: {item: rate}}];
-    routes: [{a, b, mode, trip_min}]. grow: raise every goal together first
-    (see _grow) — the factories' goals, not only their current outputs.
-    allow: only these (from, to, item) may cross; nearby: {factory: {resource:
-    /min}} it could also mine from free nodes nearby (each counted as a
-    resource, like its own); headroom: also each goal's most on its own."""
+    routes: [{a, b, mode, trip_min}]."""
     goals = {x["key"] for x in sites if x["scenario"].objective} if grow else None
     m = _Net(sites, routes, recipes, free_goal=goals, allow=allow, nearby=nearby)
     t = _grow(m, sites, floor) if grow else None
@@ -284,8 +275,7 @@ def plan_network(sites: List[dict], routes: List[dict], recipes: Dict[str, Recip
     m.lock(res_obj, score * (1 + _RES_SLACK))
     # A vehicle carries a load each way on one round trip: a route keeps busy
     # what its heavier way needs — freight and fluid cars counted apart — so
-    # what goes back the other way rides along. A sliver on every arc keeps
-    # nothing moving that needn't.
+    # what goes back the other way rides along.
     inf = m.s.infinity()
     ways: Dict[tuple, Dict[object, float]] = {}        # (path, kind, leg) → its loads
     for (ri, a, b, it, v, c) in m.arcs:
@@ -301,7 +291,7 @@ def plan_network(sites: List[dict], routes: List[dict], recipes: Dict[str, Recip
             ct.SetCoefficient(v, -c)
     # A load also costs for every leg it rides: room to spare on a busy leg
     # isn't free for something with a way of its own — it goes the short way,
-    # on one path, not split off round a loop to fill a gap
+    # on one path, not split off round a loop to fill a gap…
     move_obj = {L: 1.0 for L in busy.values()}
     for (ri, a, b, _it, v, c) in m.arcs:
         move_obj[v] = move_obj.get(v, 0.0) + _RIDE * c * len(_hops(routes[ri], a, b))
@@ -408,19 +398,10 @@ def plan_network(sites: List[dict], routes: List[dict], recipes: Dict[str, Recip
 # ── Each factory from outside ─────────────────────────────────────────────────
 # what each saved factory takes in and sends out, for the
 # Blackboard's factory planner.
-#
-# A saved scenario is a whole factory. Seen from outside it is a black box:
-#   imports  parts and fluids it is supplied with that aren't mined from nodes
-#            (at the rate its last plan actually draws them)
-#   exports  its goal items, and surplus byproducts another factory could use
-#            (at the rates its last plan makes them)
-# Node resources (ore, crude, water…) are the factory's own supply and stay
-# inside the box.
 
 def factory_io(scenario: dict, result: Optional[dict]) -> dict:
     """{imports, exports, surplus, spare, solved}: item → rate per minute
-    (spare: what its own nodes give that its plan doesn't use).
-    Without a plan, the scenario's own declared numbers stand in."""
+    (spare: what its own nodes give that its plan doesn't use)."""
     supplied = {k: v for k, v in supply.available(scenario).items() if v > 0}
     goals = (set(scenario.get("objective") or {}) | set(scenario.get("must_produce") or {})
              | set(scenario.get("min_produce") or {}))
@@ -454,8 +435,7 @@ def factory_io(scenario: dict, result: Optional[dict]) -> dict:
 
 def spare_supply(scenario: dict, result: dict) -> Dict[str, float]:
     """What a factory's own nodes give that its plan doesn't use, per minute —
-    free for a factory nearby to take. Imports and unlimited resources aren't
-    counted (an import left over goes back to where it came from)."""
+    free for a factory nearby to take."""
     own = supply.available({**scenario, "from_factories": []}) if scenario.get("resource_nodes") is not None \
         else {k: float(v or 0) for k, v in (scenario.get("available_resources") or {}).items()
               if k not in {f.get("item") for f in scenario.get("from_factories") or []}}
@@ -493,12 +473,7 @@ def drawn(result: dict) -> Dict[str, float]:
 
 # ── Comparing trades ─────────────────────────────────────────────────────────
 # "Should Rex Roar bring in Quickwire for its computers, or send its Plastic
-# over to the factory that makes it?" Each trade a route could carry is tried
-# on its own, on top of what the factories already send each other: how much
-# every goal could rise together (grow), and — goals held where they are —
-# what each factory then needs of its resources, against now (what it frees).
-# All of them together is the network plan. Ranked by the rise, then by what
-# it frees.
+# over to the factory that makes it?" Each trade a route could carry is tried…
 
 def _summary(g: dict, h: dict) -> dict:
     flows = [{"from": i["from"], "to": i["to"], "item": i["item"], "rate": i["rate"]}
@@ -516,11 +491,7 @@ def _summary(g: dict, h: dict) -> dict:
 
 def compare_trades(sites: List[dict], routes: List[dict], recipes: Dict[str, Recipe], declared,
                    nearby=None, most: int = 40) -> dict:
-    """declared: the (from, to, item) the factories already send each other.
-    {now, all, trades: [{from, to, item, …summary}]}, each summary: grow (every
-    goal × this), goals {factory: {item: {now, then}}}, freed {factory:
-    {resource: /min less than now, goals held}}, routes (the vehicles busy),
-    nearby (what it takes from free nodes nearby, when offered)."""
+    """declared: the (from, to, item) the factories already send each other."""
     declared = {tuple(d) for d in declared}
     probe = _Net(sites, routes, recipes)
     # a trade worth trying: something the receiving factory's plan makes or uses

@@ -18,7 +18,7 @@ const openMapPicker = opts => import('./blackboard.js').then(m => m.openMapPicke
 
 // ══════════════════════════════════════════════════════════
 // SECTION COLLAPSE
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 export function toggleSec(id) {
   const sec  = document.getElementById('sec-' + id);
   const body = sec.querySelector('.secb');
@@ -30,10 +30,7 @@ export function toggleSec(id) {
 
 // ══════════════════════════════════════════════════════════
 // AUTOCOMPLETE  (shared helper — the goal editors and the supply use it too)
-// ══════════════════════════════════════════════════════════
-// opts.commit: typed text that names an item commits when you leave the box
-// (not only a pick from the list); text that names none stays, marked, for you
-// to fix, and opts.onType(text) keeps it across a redraw.
+// ══════════════════════════════════════════════════════════…
 export function makeAC(input, onPick, dropParent, source = null, opts = {}) {
   let drop = null, cursor = -1;
   let _lastQ = null, _lastSuggestions = null;
@@ -178,15 +175,7 @@ export function makeAC(input, onPick, dropParent, source = null, opts = {}) {
 
 // ══════════════════════════════════════════════════════════
 // FILL / READ UI
-//
-// fillUI  — SC → DOM.  Single source of truth for populating
-//           the form from the current scenario object.
-//
-// readUI  — DOM → SC.  Reads scalar inputs and calls syncAllKv
-//           so every panel's KV state is flushed before a solve
-//           or save.  All scalar writes go through setScenario()
-//           so mutations are traceable and never silently partial.
-// ══════════════════════════════════════════════════════════
+// …
 
 export function fillUI({ skipMachines = false } = {}) {
   // Scalar fields — DOM ← SC
@@ -244,23 +233,10 @@ function _pn(v) {
 
 // ══════════════════════════════════════════════════════════
 // GOALS AND CONSTRAINTS
-// ══════════════════════════════════════════════════════════
-/**
- * Goals and constraints: key/value editor rows (resources are the supply, below).
- *
- * Owns:
- *   - KVS registry (one entry per named panel)
- *   - renderKv / addKv / syncKv / loadAllKv
- *
- * Callers:
- *   - sidebar.js calls loadAllKv() inside fillUI()
- *   - sidebar.js calls syncKv per panel inside readUI()
- *   - main.js calls addKv(name) on add-row button clicks
- */
+// ══════════════════════════════════════════════════════════…
+/** Goals and constraints: key/value editor rows (resources are the supply, below). */
 // ── Expression evaluator ──────────────────────────────────
 // Safely evaluates a PEMDAS arithmetic expression string.
-// Allows digits, spaces, and operators +-*/()%.
-// Returns the numeric result, or null if invalid/unsafe.
 export function evalExpr(raw) {
   const s = raw.trim();
   if (!s) return null;
@@ -288,7 +264,6 @@ export const KVS = {
 
 // ── Sync ──────────────────────────────────────────────────
 // Write the current row state for one panel back into SC.
-// Called on every keystroke/change so SC is always up to date.
 export function syncKv(name) {
   const st = KVS[name];
   SC[st.field] = {};
@@ -319,8 +294,7 @@ export function loadAllKv() {
 
 // ── Render ────────────────────────────────────────────────
 // One goal list: each row says what kind of goal it is — the most of it
-// (weighted), exactly, at least, at most, or into storage. Switching a row's
-// kind moves it, item and amount kept.
+// (weighted), exactly, at least, at most, or into storage.
 export const KINDS = [['obj', 'max', 'The most of it — the weight sets its priority against the others'],
   ['must', '=', 'Exactly this much a minute'], ['min', '≥', 'At least this much a minute'],
   ['max', '≤', 'At most this much a minute'], ['sto', 'store', 'Into storage (a Dimensional Depot or a stockpile), out of what it makes — it makes at least this']];
@@ -379,8 +353,6 @@ export function renderKv(name, focusRowIndex = -1, focusTarget = 'key') {
 
     // ── Rate value input ─────────────────────────────────
     // type="text" so expressions like (240*2+120)/30 can be entered.
-    // evalExpr() resolves the expression on blur or Enter; while typing
-    // the raw string is stored so the cursor isn't disturbed mid-edit.
     const vi = document.createElement('input');
     vi.type        = 'text';
     vi.inputMode   = 'decimal';
@@ -512,29 +484,8 @@ export function addKv(name) {
 
 // ══════════════════════════════════════════════════════════
 // THE SUPPLY
-// ══════════════════════════════════════════════════════════
-/**
- * The supply — what a factory is built on, and what it sends on.
- *
- * Resources: the nodes it mines. Pick them on the map (blackboard.js draws it) — each
- * node's purity is known, and one marked as mined by another factory can't be
- * taken twice — or type them in (resource, extractor, purity, how many).
- * Power shards on the extractors decide how much comes out: each takes an
- * extractor 50% higher, three at most; "Spread" puts a number of them where
- * they give the most. Miners run at the tier set in Unlocks.
- * "Fixed rate" is a plain number. ∞ marks a resource unlimited. The rates are
- * the same as supply.py's.
- *
- * From factories: what it takes from other saved factories. The item list is
- * everything they make; the rate starts at what the chosen factory has left —
- * what it makes, less what other factories take and store — and can't go above.
- *
- * To storage: what it sends to storage, out of what it makes — no other
- * factory can take that share. Sent out lists everything it owes; solving
- * makes at least that much.
- *
- * Nodes and imports add up into SC.available_resources, all the solver sees.
- */
+// ══════════════════════════════════════════════════════════…
+/** The supply — what a factory is built on, and what it sends on. */
 const $ = id => document.getElementById(id);
 const down = v => Math.floor(v * 1000 + 1e-6) / 1000;   // to 0.001, never above v
 const fmt = v => (Math.abs(v - Math.round(v)) < 1e-3 ? Math.round(v) : +v.toFixed(2)).toLocaleString();
@@ -595,11 +546,9 @@ const defaultExtractor = res => ['Miner', 'Oil_Extractor', 'Water_Extractor', 'R
   .find(k => extractorsFor(res).includes(k)) || 'fixed';
 const exName = ex => (ex === 'Miner' ? 'Miner' : EXTRACTORS[ex]?.display || 'Fixed rate');
 
-/**
- * Put `budget` shards where they add the most: every extractor (a map node, a
- * well's pressurizer, or a typed row's extractors together) gains the same per
- * shard up to three, so the biggest gain per shard is filled first. Unlimited
- * resources and fixed rates take none. Returns the shards used.
+/** Put `budget` shards where they add the most: every extractor (a map node, a
+ *  well's pressurizer, or a typed row's extractors together) gains the same per
+ *  shard up to three, so the biggest gain per shard is filled first.
  */
 export function spreadShards(budget) {
   const units = [];
@@ -645,7 +594,6 @@ export function spreadShards(budget) {
 
 // ── What others make and take ─────────────────────────────
 // For importing `item` from `fac`: what it makes, who takes how much, what's left.
-// row: this row — the factory's other rows for the same item and source count as taken too
 function offer(fac, item, row = null) {
   const f = OUTPUTS?.factories.find(x => x.key === fac);
   const made = f?.made[item];
@@ -798,9 +746,7 @@ function purityMix(ids) {
 }
 
 // Enter in a row's amount: keep it, then on to the next row's item — or,
-// after the last row (one with an item), a new row. Item → amount is the
-// autocomplete's pick; so the keyboard goes down a list without the mouse.
-// Backspace in an empty row removes it.
+// after the last row (one with an item), a new row.
 function enterNext(input, box, add) {
   input?.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
@@ -983,7 +929,7 @@ export function addNode() {
 
 // Map rows: one per resource for miners and oil extractors, one per well
 // Map rows: one per resource for miners and oil extractors, one per well, one
-// for the geothermal generators; water pins are water-extractor rows with a place
+// for the geothermal generators; water pins are water-extractor rows with a place…
 export function pickOnMap(resource = null) {
   const picked = new Set(), shards = {};
   NODES.filter(n => n.nodes?.length).forEach(n => n.nodes.forEach(id => {

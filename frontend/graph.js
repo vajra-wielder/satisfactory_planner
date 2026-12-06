@@ -30,9 +30,7 @@ import { itemColor } from './geometry.js';
 
 // ── Looks ─────────────────────────────────────────────────
 // Links wear their item's colour (the same everywhere in the planner); a link
-// near its belt's limit glows amber, one over it (two belts needed) red, as do
-// the links out of a resource the plan uses all of. Machines are coloured by
-// COLOR_BY. Nothing animates: the graph draws only when something changes.
+// near its belt's limit glows amber, one over it (two belts needed) red, as do…
 export const COLOR_MODES = [['machine', 'Machine'], ['power', 'Power draw'], ['clock', 'Clock'], ['space', 'Space'], ['alt', 'Alternates']];
 let COLOR_BY = 'machine';
 export const colorBy = () => COLOR_BY;
@@ -124,7 +122,6 @@ let searchIdx    = 0;
 
 // ── Cached geometry ───────────────────────────────────────
 // Edge paths are S-curves; pre-compute once per layout so draw() is fast.
-// Stored on each edge as _x1,_y1,_cx1,_cy1,_cx2,_cy2,_x2,_y2
 
 // ── Constants ─────────────────────────────────────────────
 const NW      = 258;   // recipe node width
@@ -178,8 +175,7 @@ new ResizeObserver(() => resize()).observe(document.getElementById('graph'));
 
 // ═══════════════════════════════════════════════════════════
 // LAYOUT PIPELINE
-// ═══════════════════════════════════════════════════════════
-// ── Presentation options ──────────────────────────────────
+// ═══════════════════════════════════════════════════════════…
 let SHOW_HUBS       = true;    // splitter / merger node for items with fan-in or fan-out
 let SHOW_MINOR_FULL = false;   // draw small taps as full edges instead of short stubs
 let BANDS = [];                // [{id, label, sub, x, y, w, h, collapsed}] — one per goal
@@ -195,9 +191,7 @@ function toggleBand(id) {
 
 // ── Goal bands ────────────────────────────────────────────
 // Each recipe is assigned to the goal that receives most of its main output,
-// following flows downstream proportionally (a recipe feeding 90% of its output
-// into the Turbofuel line belongs to the Turbofuel band). Byproducts are ignored
-// here so e.g. Rubber's Heavy Oil Residue doesn't drag it into the fuel band.
+// following flows downstream proportionally (a recipe feeding 90% of its output…
 const OTHER_BAND = '__other__';
 
 function computeGroups(flows) {
@@ -388,8 +382,6 @@ export function initLayout({ keepView = false } = {}) {
   function midY(key) { const n = posMap[key]; return n ? n.y + n.h / 2 : 0; }
 
   // Steps 3–7 of the layout, run inside one band starting at y = top.
-  // Only neighbours in the same band influence ordering, so bands stay compact.
-  // Returns the band's bottom y.
   function placeBand(bLayers, members, top) {
     const bPrev = k => (prev[k] || []).filter(p => members.has(p));
     const bNext = k => (next[k] || []).filter(p => members.has(p));
@@ -476,9 +468,7 @@ export function initLayout({ keepView = false } = {}) {
       });
     }
 
-    // ── 7. Chain alignment ───────────────────────────────────
-    // A node with exactly one predecessor that feeds only this node (linear
-    // chain) is snapped to its predecessor's Y-centre. Eliminates staircases.
+    // ── 7.
     function chainAlign(fwd) {
       (fwd ? bLayers : [...bLayers].reverse()).forEach(layer => {
         layer.forEach(key => {
@@ -594,7 +584,6 @@ export function initLayout({ keepView = false } = {}) {
 
   // addEdge: rate = this edge's actual flow; totalRate = full demand/supply at
   // the destination end (used by the label renderer for split-flow annotation).
-  // minor = small share of the item's total flow → drawn as a short tap stub.
   function addEdge(src, tgt, item, rate, totalRate, color, dashed = false, minor = false) {
     if (!posMap[src] || !posMap[tgt]) return;
     // surplus and byproduct links keep their warning colours; the rest wear their item's
@@ -803,7 +792,7 @@ function hitNode(cx, cy) {
 
 // ═══════════════════════════════════════════════════════════
 // FOCUS MODE
-// ═══════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════…
 function buildChains(nodeId) {
   const up = new Set(), dn = new Set();
   // Walk upstream (following incoming edges)
@@ -872,7 +861,7 @@ function edgeIsStub(e) {
 
 // ═══════════════════════════════════════════════════════════
 // SEARCH
-// ═══════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════…
 export function openSearch() {
   searchActive = true;
   searchQuery  = '';
@@ -972,7 +961,7 @@ function updateSearchCount() {
 
 // ═══════════════════════════════════════════════════════════
 // NAVIGATION
-// ═══════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════…
 export function fitAll() {
   if (!NODES.length) { PAN = { x: 0, y: 0 }; ZOOM = 1; schedDraw(); return; }
   const W = CV.clientWidth || 800, H = CV.clientHeight || 600;
@@ -1022,7 +1011,7 @@ function centreOnNode(nodeId, animate = true) {
 
 // ═══════════════════════════════════════════════════════════
 // DRAW
-// ═══════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════…
 export function draw() {
   if (!initCanvasRefs()) return;
   try {
@@ -1045,7 +1034,6 @@ export function draw() {
 
 // ── Viewport culling helpers ──────────────────────────────
 // Returns the visible world-space bounding box given current PAN/ZOOM.
-// Used to skip draw calls for off-screen nodes and edges.
 function viewportBounds(W, H, margin = 40) {
   return {
     x1: (-PAN.x / ZOOM) - margin,
@@ -1201,7 +1189,7 @@ function drawEdge(e) {
 
 // ── Small tap stub ───────────────────────────────────────
 // A short dashed lead out of the source and into the target, each labelled,
-// instead of a long curve across the canvas. Hover either end to see it in full.
+// instead of a long curve across the canvas.
 function drawStub(e) {
   const L  = 26;
   const sy = e._y1 + 12 + (e._sIdx || 0) * 13;
@@ -1484,7 +1472,7 @@ function measureTrunc(text, maxPx) {
 
 // ═══════════════════════════════════════════════════════════
 // MOUSE / KEYBOARD INTERACTION
-// ═══════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════…
 function getPos(e) {
   const r = CV.getBoundingClientRect();
   return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -1496,8 +1484,7 @@ export function initGraphEvents() {
   initCanvasRefs();
 
   // When a node is focused, only nodes in its chain (self + upstream + downstream)
-  // are interactable. Clicks/hovers on faded nodes are silently ignored so they
-  // stay visible in the background without being accidentally dragged or selected.
+  // are interactable.
   function isFocusable(node) {
     if (!FOCUSED) return true;
     return node.id === FOCUSED || FOCUS_UP.has(node.id) || FOCUS_DN.has(node.id);

@@ -14,7 +14,7 @@ import { openSites, startChain, watchChain, onChain, chainHTML, pinned, pinPlan,
 import { uploadSave, changesHTML, wireChanges, openUnlockedModal, refreshNewAlts } from './unlocks.js';
 import { initTree, renderTree, showTree, treeShown, partHits, goPart, isSum, splitFor, showSplit } from './goal-tree.js';
 import { evalExpr } from './sidebar.js';
-import { initDock, onDockTab, openDock, toggleDock, dockTab, setBadge, initNav, openPalette, openHelp, initBlackboard, openBlackboard, closeBlackboard, goBlackboard } from './nav.js';
+import { initDock, onDockTab, openDock, toggleDock, dockTab, setBadge, initNav, openPalette, openHelp, initBlackboard, openBlackboard, closeBlackboard, goBlackboard } from './ui.js';
 import { resize, initLayout, draw, fitAll, zoomBy, openSearch, initGraphEvents, toggleHubs, toggleMinor, COLOR_MODES, colorBy, setColorBy } from './graph.js';
 
 const fmtN = v => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : +v.toFixed(2)).toLocaleString();
@@ -81,13 +81,6 @@ function initSolveStyles() {
 // ── Shared byproduct item sets ────────────────────────────────────────────────
 // Returns { intermediates, consumedByEnabled } filtered to only recipes that
 // are enabled in this payload — mirrors the pruner's is_allowed logic exactly.
-//
-// IMPORTANT: we do a forward-reachability pass first (same logic as solver's
-// Phase 1 pruning) so that `intermediates` only contains items reachable from
-// the actual available resources.  Without this, items like Silica or Battery
-// appear in `intermediates` just because some enabled recipe produces them —
-// even though those recipes are completely unreachable in this scenario — and
-// hard-capping them at 0 either does nothing useful or triggers spurious errors.
 function _byproductSets(p) {
   const enabledMachines = new Set(p.enabled_machines || []);
   const enabledAlts     = new Set(p.alternate_recipes_enabled || []);
@@ -163,11 +156,6 @@ function _byproductSets(p) {
 }
 
 // Hard mode: cap recyclable intermediates at max_produce = 0.
-// Only items that have a reachable consumer get capped — if there's no enabled
-// recipe that can absorb an item, capping it at 0 would make the LP infeasible
-// whenever a recipe is forced to produce it as a co-product (e.g. Heavy Oil
-// Residue alongside Rubber).  The fallback in handleSolve covers the edge case
-// where even a reachable consumer can't absorb the full surplus.
 function _applyHardCaps(p) {
   const { intermediates, consumedByEnabled } = _byproductSets(p);
   intermediates.forEach(item => {
@@ -285,8 +273,7 @@ function handleSolve(e) {
 
   // Apply first-pass style transforms (no-byproducts tries hard caps first)
   // The server caches results per scenario; it keys them on the settings
-  // before modifiers (so a reopened scenario finds its last plan) plus the
-  // modifiers themselves.
+  // before modifiers (so a reopened scenario finds its last plan) plus the…
   const cacheInfo = { solve_styles: [...SOLVE_STYLES], base_scenario: basePayload };
   const payload = { ...applyStylesFirstPass(basePayload, { hardByproducts: true }), ...cacheInfo };
 
@@ -307,8 +294,6 @@ function handleSolve(e) {
   }, 400);
 
   // Phase 1 solve — with fallback for no-byproducts hard cap infeasibility.
-  // If hard caps make the LP infeasible (e.g. a byproduct is unavoidable at
-  // the required scale), we retry transparently with the soft penalty instead.
   const _runPhase1 = async () => {
     let result = await solveScenario(payload, myAbort.signal);
 
@@ -563,8 +548,7 @@ function updateSummaries() {
 }
 // ── Solve as you change it ──
 // A moment after a change that matters to the plan (not its name or notes),
-// it solves by itself; a change while one is solving waits for it, then
-// solves once more. Auto off: ▶ Solve as before.
+// it solves by itself; a change while one is solving waits for it, then…
 let AUTO = true, AUTO_AGAIN = false, SOLVED_K = null, _autoT = 0;
 try { AUTO = localStorage.getItem('auto-solve') !== '0'; } catch {}
 function solveKey() {
@@ -632,7 +616,6 @@ document.addEventListener('factory-edited', e => {
 // ── Unsaved changes ──────────────────────────────────────
 // What's on screen against what was opened or last saved: a dot on the name
 // in the top bar and on Save, and a question before opening another factory.
-// Until you change something, whatever the panels settle on is the baseline.
 let SNAP = null, TOUCHED = false;
 // (supply totals worked out from the nodes aren't a change of their own: an old save's may be out of date)
 const snap = () => JSON.stringify(SC, (k, v) => (k === 'enabled_machines' || k.startsWith('_')
@@ -652,8 +635,7 @@ function baseline() { TOUCHED = false; SNAP = snap(); paintDirty(); }
 
 // ── Before saving: who it leaves short ───────────────────
 // The plan on screen against what other factories take from this one: if
-// saving it leaves some short, say so by Save — and save and re-solve them in one
-// The grid as saved (fetched again after each save); this plan's own power in place of its saved one
+// saving it leaves some short, say so by Save — and save and re-solve them in one…
 let GRID = null, GRID_FOR = undefined;
 function gridAfter() {
   if (GRID_FOR !== LOADED_KEY) {
@@ -703,8 +685,7 @@ document.addEventListener('restore-sc', e => {
 
 // ── Undo ─────────────────────────────────────────────────
 // Every settled change to this factory (a pause in typing, a click, a pick on
-// the map or the tree) is a step: Ctrl+Z goes back one, Ctrl+Shift+Z (or
-// Ctrl+Y) forward. Opening another factory starts afresh. Solving isn't undone.
+// the map or the tree) is a step: Ctrl+Z goes back one, Ctrl+Shift+Z (or…
 let UNDO = [], REDO = [], UNDO_KEY = null, RESTORING = false;
 function remember() {
   const k = snap();

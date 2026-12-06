@@ -86,10 +86,7 @@ const lines = () => {
   return LMEMO.get(RESULT);
 };
 const lineOf = key => lines().find(f => f.recipe_key === key);
-// Each machine's clock in a block, against the line's average (1 = average). A line with no power
-// shards or somersloops runs every machine at one even clock: the same output for less power, and
-// its splits share exactly. One with them keeps its clocks, dealt to its blocks slowest first — at the
-// front of a manifold a machine that needs less banks its stack sooner and lets the rest through.
+// Each machine's clock in a block, against the line's average (1 = average).
 const evenable = f => !(f.layout || []).some(g => (g.shards || 0) > 0 || (g.sloops || 0) > 0);
 function clocksOf(b) {
   const f = lineOf(b.line);
@@ -106,11 +103,7 @@ const placed = key => layout().blocks.filter(b => b.line === key).reduce((a, b) 
 
 // A block's shape, in floor metres as placed: its box, machines, lanes,
 // feeders and collectors, the stubs to each port; when its feed is split
-// early, per solid input an exact split laid out as a tree along the lane —
-// the first splitter (and a loop's merger) at the lane's start, each further
-// splitter at the start of the groups it serves, short belts overhead between
-// them — so a group's belt runs only from the splitter nearest it; where each item comes in (the top
-// of its feeder, or its balancer) and goes out (the foot of its collector)
+// early, per solid input an exact split laid out as a tree along the lane…
 const STAGE = 5;                     // a splitter (4 m) and a metre of belt
 export function shape(b) {
   const f = lineOf(b.line);
@@ -201,7 +194,7 @@ function autoCols(f, n, bw = 0, across = null) {
 
 // ── Manifolds ──
 // One input lane of a block: each machine's need, the belt's rate, how long it
-// takes to reach 100% as the block is split, and as one manifold
+// takes to reach 100% as the block is split, and as one manifold…
 const MEMO = new Map();
 const SIM = hold => ({ hold, dt: 1, max: 4 * 3600 });   // long manifolds take an hour or more
 const memo = (key, fn) => {
@@ -211,8 +204,7 @@ const memo = (key, fn) => {
 };
 // How the block splits its feed: the cheapest split (fewest parts, no faster
 // belt for a balancer's loop) that fills every solid input within its budget
-// (the factory's limit, or tighter where what feeds it comes up late; none set:
-// one manifold), never fewer groups than the belts it takes
+// (the factory's limit, or tighter where what feeds it comes up late; none set…
 export function split(b, lim = factory().budget.get(b) ?? (layout().fill_limit > 0 ? layout().fill_limit : null)) {
   const f = lineOf(b.line), n = Math.max(1, b.count);
   if (!f) return { k: 1, sizes: [n], t: 0, now: 0, bal: null };
@@ -247,7 +239,7 @@ export function manifold(b, item) {
 
 // ── Routing ──
 // Every way an item has to go, and how much: from the block making it to the
-// block taking it, or from IN / to OUT (no positions yet)
+// block taking it, or from IN / to OUT (no positions yet)…
 function links() {
   const L = layout(), blocks = L.blocks.filter(b => lineOf(b.line)), out = [];
   const byLine = {};
@@ -328,8 +320,7 @@ function station(d) {
 
 // Docks: each item that comes in, and each that goes out, has its own on the edge of a floor that
 // opens to the outside (floor 1, unless you say others do) — where a train or truck station, or the
-// belt from one, meets the factory. Each on the floor nearest what takes or makes it, at the edge
-// nearest them, a few metres apart.
+// belt from one, meets the factory.
 const outsideFloors = L => { const o = L.floors.map((f, i) => (f.outside ? i : -1)).filter(i => i >= 0); return o.length ? o : [0]; };
 function docks(ls) {
   const L = layout(), fl = outsideFloors(L), want = { in: {}, out: {} };
@@ -372,10 +363,7 @@ function legs() {
 
 // ── Coming up from empty ──
 // The whole factory starts empty: each block fills only as fast as the blocks
-// feeding it come up. Each block's split is chosen against that: a budget per
-// block, the limit to start; a block still late gets a tighter one (a finer
-// split) until every machine anywhere is at 100% within the limit — or, if the
-// limit is under what anything can do, as soon as it can be.
+// feeding it come up.
 const FMEMO = new WeakMap();
 // how long each way is, in metres, as last routed: from (block id or IN) | to (block id or OUT) | item
 const DIST = new Map();
@@ -481,7 +469,7 @@ function grid(L, sh, floor) {
 
 // A* on the 1 m grid: four ways, a turn costs a little more; a cell another
 // belt of the same item already runs on is cheap (they share it), one another
-// item runs on dear (a crossing). → the cells, in order, or null
+// item runs on dear (a crossing).
 function astar(g, a, b, use, key, cross = 4) {
   const { W, D, c } = g;
   const cell = p => [Math.min(W - 1, Math.max(0, Math.floor(p[0]))), Math.min(D - 1, Math.max(0, Math.floor(p[1])))];
@@ -712,9 +700,7 @@ export function plan({ route = true } = {}) {
 
 // ── What it takes to build ──
 // Everything besides the machines: belts and lifts by tier, pipes, splitters
-// and mergers (manifolds, balancers, where belts join and part), sushi
-// sorters, pumps, foundations — and what all of
-// it costs. → {count: {part: n}, metres: {belt|lift|pipe: {Mk: m}}, materials, mw}
+// and mergers (manifolds, balancers, where belts join and part), sushi…
 function partsOf(P, only = null) {        // only: one floor's
   const count = {}, metres = { belt: {}, lift: {}, pipe: {} };
   const add = (k, n = 1) => { if (n > 0) count[k] = (count[k] || 0) + n; };
@@ -768,7 +754,7 @@ function partsOf(P, only = null) {        // only: one floor's
 
 // ── Laying it out by itself ──
 // What isn't placed: line by line in build order, a block each, down the floor;
-// a floor that's full makes the next one
+// a floor that's full makes the next one…
 export function autoLay() {
   const L = layout();
   let floor = 0, y = 0;
@@ -794,8 +780,7 @@ const nextId = () => 1 + Math.max(0, ...layout().blocks.map(b => b.id || 0));
 
 // Tidy: every block laid out again — what isn't placed gets a block first —
 // packed in shelves across the floor (a floor on top when one's full), in a few
-// orders, then each block flipped end for end where that's better; the layout
-// with the least belt, crossings, lifts and floors is kept
+// orders, then each block flipped end for end where that's better; the layout…
 const cost = P => P.floors.reduce((a, F) => a + F.metres + 30 * F.crossings.length, 0) + 40 * P.lifts.length
   + 1e5 * P.bad.size + 400 * P.L.floors.length;
 export function tidy() {
@@ -902,9 +887,7 @@ function roomier() {
 
 // ── Your base, from your save ──
 // Where the save has this factory's machines (each counted to the factory whose nodes are nearest, as
-// the build sheet does): each height a floor, each line's machines standing together a block — as many
-// to a row as stand in a row, turned the way they face — pinned where they are, so Tidy and Auto-lay
-// put what's still to build round them.
+// the build sheet does): each height a floor, each line's machines standing together a block — as many…
 async function fromSave() {
   if (!BUILT.key) { alert('Save this factory first: its machines are found by its name.'); return; }
   let d = await fetch(`/api/save-layout?factory=${encodeURIComponent(BUILT.key)}`).then(r => r.json()).catch(() => ({ read: false }));

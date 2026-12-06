@@ -430,7 +430,6 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .mp-n circle.mp-grid-g { fill: rgba(250,204,21,.18); stroke: #facc15; stroke-width: 2.5; }
 .mp-bolt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .mp-lg i.geo { border: 2.5px solid #facc15; }
-.pw-grid td { border-top: 1px solid var(--b2); }
 .mp-save { fill: none; stroke: #facc15; stroke-width: 2; stroke-dasharray: 3 2; }
 .pg { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--b); }
 .pg-h { font-size: 11px; font-weight: 600; color: var(--t); margin-bottom: 6px; display: flex; gap: 8px; align-items: baseline; }
@@ -701,12 +700,6 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .gn-via { border: 1px solid rgba(52,211,153,.4); background: rgba(52,211,153,.07); border-radius: var(--rsm); padding: 6px 8px; margin: 6px 0; font-size: 11.5px; }
 .gn-via ul { margin: 4px 0 6px 16px; padding: 0; }
 .gt-find { position: absolute; top: 10px; left: 12px; z-index: 3; width: 260px; cursor: default; }
-#gt-q { width: 100%; box-sizing: border-box; font-size: 12px; padding: 5px 8px; }
-#gt-hits { display: none; margin-top: 3px; background: var(--p2); border: 1px solid var(--b2); border-radius: var(--rsm); box-shadow: 0 10px 30px rgba(0,0,0,.5); overflow: hidden; }
-.gt-hit { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; cursor: pointer; font-size: 12px; }
-.gt-hit.on, .gt-hit:hover { background: var(--acc-glow); }
-.gt-sum { padding: 8px 10px; font-family: var(--mono); font-size: 13px; color: var(--t2); }
-.gt-sum b { color: var(--acc); font-size: 16px; }
 #gt-split { display: none; margin-top: 3px; width: max-content; min-width: 260px; max-width: min(960px, calc(100vw - 440px)); max-height: 72vh; overflow: auto;
   background: var(--p2); border: 1px solid var(--b2); border-radius: var(--rsm); box-shadow: 0 10px 30px rgba(0,0,0,.5); padding: 8px 10px; }
 #gt-split .n-hint, #gt-split .n-warn { margin: 2px 0 0; }
@@ -737,13 +730,6 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .an-node > span:nth-child(3) { flex: 1; text-align: right; }
 .an-p { font: 700 9px var(--mono); width: 15px; height: 15px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; color: #0c0e13; background: #9aa6b8; }
 .an-p.pure { background: #7bc96f; } .an-p.normal { background: #e6a23c; } .an-p.impure { background: #d9616f; }
-.fp-g { stroke: #232838; stroke-width: 1; }
-.fp-lane { fill: #e6a23c14; }
-.fp-t { font: 600 11px var(--font); fill: var(--t); }
-.fp-s { font: 10px var(--mono); fill: var(--t3); }
-.fp-lift { font: 10px var(--mono); fill: var(--acc); }
-.fp-ctl { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; flex-wrap: wrap; }
-.fp-ctl input { width: 64px; }
 .sv-ov { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 10px; color: var(--t2); margin-top: 2px; }
 .sv-out { display: inline-flex; align-items: center; gap: 3px; }
 .sv-out i { width: 7px; height: 7px; border-radius: 2px; }
@@ -978,7 +964,6 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .bb-tab td { padding: 1px 0; }
 .bb-tab td + td, .bb-tab th + th { text-align: right; font-family: var(--mono); padding-left: 6px; }
 .bb-ok { color: var(--ok); }
-#bb-power { overflow: auto; padding: 14px; font-size: 12px; color: var(--t2); }
 #bb-items-out { overflow: auto; padding: 14px; font-size: 12px; color: var(--t2); flex: 1; }
 .fd-item { margin-bottom: 16px; }
 .fd-item h4 { margin: 0 0 4px; font-size: 13px; color: var(--t); font-weight: 600; }
@@ -1020,7 +1005,7 @@ input.ac-bad { border-color: var(--warn, #f87171) !important; box-shadow: 0 0 0 
 .sec-sum { margin-left: 8px; font-size: 10px; color: var(--t3); text-transform: none; letter-spacing: 0; font-weight: 400;
   flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #rb .rbs[title], #rb .rb-pin { pointer-events: auto; }   /* the bar lets the graph through, but not its tooltips or the pin */
-/* ── Getting around (nav.js) ── */
+/* ── Getting around (in ui.js) ── */
 kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px solid var(--b2); border-bottom-width: 2px; border-radius: 4px; color: var(--t2); background: var(--p3); }
 .tb-action-btn kbd { margin-left: 4px; font-size: 9px; }
 #nav-ring { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%); z-index: 20000; display: flex; gap: 4px; padding: 6px 8px;

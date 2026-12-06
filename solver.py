@@ -49,7 +49,6 @@ _NEW_ALT_TOL = 0.01
 # Machines are weighed by the room they take, not counted: w × l × h from
 # machine_meta size_m (metres), in Smelter units — nothing is smaller than a
 # Smelter, so it is 1 and every machine is a whole number of them (at least 1).
-# Small whole numbers let the solver round its bounds, as it can for counts.
 _SPACE_UNIT_MACHINE = "Smelter"
 _DEFAULT_SPACE_UNITS = 2
 def _volume(meta: Dict, machine: str) -> Optional[float]:
@@ -65,14 +64,7 @@ def machine_space(meta: Dict, machine: str) -> int:
         return _DEFAULT_SPACE_UNITS
     return max(1, int(round(v / unit)))
 
-# Power cap. Per machine, power = base × clock^POWER_EXP. A linear upper
-# bound the model can use: at ≤100% clock^1.32 ≤ clock (exact at 100%), and
-# above it each shard (+50% clock) adds at most the chord's slope over
-# 100–250% — exact at 250%. So per recipe and sloop level:
-#     power ≤ base × sloop_mult × (q + _SHARD_POWER × shards)
-# The layouts never run a machine beyond 100% + 50% per shard it holds, so
-# the bound holds for every plan; it runs a little high for machines clocked
-# in between, which solve() takes back by re-solving closer to the cap.
+# Power cap.
 SHARD_BOOST = 0.5
 MAX_CLOCK   = 2.5
 # Extra power per shard above the straight line q (see the power-cap note above)
@@ -115,8 +107,6 @@ class Scenario:
     max_machines:  Optional[int] = None
     notes: str = ""
     # Permanent unlock tracking — populated by the server from unlocked_alts.yaml.
-    # The solver treats these alts as always-available (no per-scenario enable needed)
-    # and does NOT count them when minimize_new_alts is True.
     unlocked_alt_recipes: List[str] = field(default_factory=list)
     # Recipes a milestone or MAM research not done yet unlocks: left out
     locked_recipes: List[str] = field(default_factory=list)
@@ -190,9 +180,7 @@ def _sf(v, d=0.0):
 _RAW: Dict[str, Tuple[float, dict]] = {}
 
 def _load_raw_yaml(path=RECIPES_PATH) -> dict:
-    """The recipes YAML, parsed once per process; callers slice what they need.
-    Pure-Python YAML takes ~0.6 s for this file, so a JSON copy beside it
-    (data/.recipes_cache.json, rebuilt whenever the YAML changes) loads instead."""
+    """The recipes YAML, parsed once per process; callers slice what they need."""
     path = Path(path)
     mtime = path.stat().st_mtime
     hit = _RAW.get(str(path))
@@ -312,12 +300,7 @@ def _pointless_loops(recipes: Dict[str, "Recipe"], targets: Set[str],
                      supplied: Set[str] = frozenset()) -> Set[str]:
     """Recipes that can only ever run as half of a net-zero loop: a recipe and
     its exact inverse (pack X / unpack X — same items, same ratios, no sloop
-    slots, so the loop can't amplify). Unpacking is pointless when packing is
-    the only source of what it unpacks; packing is pointless when unpacking is
-    the only use of what it packs (and it isn't a goal). What you supply
-    counts as a source, so unpacking a supplied packaged item always stays.
-    Repeats until stable,
-    since dropping one can make its partner pointless too."""
+    slots, so the loop can't amplify)."""
     def ratio(r, items):
         base = r.inputs[items[0]] if items[0] in r.inputs else r.outputs[items[0]]
         return {i: (r.inputs.get(i) or r.outputs.get(i)) / base for i in items}
@@ -368,14 +351,7 @@ def prune_recipes(
     all_recipes: Dict[str,Recipe],
     stats: Optional[dict] = None,
 ) -> Tuple[Dict[str,Recipe], Dict[str,List[str]]]:
-    """
-    Phase 1: Forward topological grounding (eliminates cycles).
-             Iterates only the un-fired candidates each pass — O(E) total.
-    Phase 2: Backward demand from objectives through fireable recipes.
-    Phase 3: Unsatisfiable detection with human-readable reasons.
-    Pruned set is reused for all LP solves in the iterative loop.
-    stats, if given, gets how many recipes are left after each step.
-    """
+    """Phase 1: Forward topological grounding (eliminates cycles)."""
     available_raw = set(scenario.available_resources.keys())
     target_items  = (set(scenario.objective.keys()) | set(scenario.must_produce.keys())
                    | set(scenario.min_produce.keys()) | set(scenario.max_produce.keys()))
@@ -397,9 +373,6 @@ def prune_recipes(
     allowed = {k: r for k, r in all_recipes.items() if is_allowed(k, r)}
 
     # Phase 1: forward grounding — process only not-yet-fired candidates.
-    # Build a reverse index: item → list of candidate recipe keys that need it.
-    # When a new item is added to `grounded`, only those recipes are re-checked.
-    # This is essentially a topological worklist algorithm: O(recipes + items).
     grounded: Set[str] = set(available_raw)
     fireable: Set[str] = set()
 
@@ -479,8 +452,6 @@ def prune_recipes(
                      needed=first, usable=len(usable))
 
     # Phase 3: unsatisfiable detection.
-    # Build all_prod only when at least one target item is not grounded — the
-    # common case (every target reachable) pays zero cost for this phase.
     unsatisfiable: Dict[str, List[str]] = {}
     if target_items - grounded:
         all_prod: Dict[str, List[str]] = {}
@@ -509,42 +480,12 @@ def prune_recipes(
 
 # ── Exact planner (mixed-integer) ─────────────────────────────────────────────
 # One mixed-integer model of the whole factory, solved in three lexicographic
-# stages. Each stage keeps the previous stages' optimum locked in place:
-#
-#   1. Goal  — maximise the weighted goal items.
-#   2. Lean  — (a) least raw resources, then (b) least machine space: whole
-#              machines weighed by the room they take (w·l·h, size_m).
-#              Resources are the finite thing; machines can always be built,
-#              so machines never buy back resources. (machines_first swaps
-#              the two: least machine space, then least resources.)
-#   3. Clean — minimise recipes and duplicate producers of one product, letting
-#              machines rise by at most _MACHINE_SLACK (resources stay locked).
-#   4. Tidy  — with everything above locked, the fewest somersloops (so none
-#              sits in a machine where it changes nothing). Shards are always
-#              the fewest the chosen machine counts need.
-#
-# Columns, per recipe k and (when somersloops are available) per sloop level l:
-#   q[k,l]  machine-equivalents at 100% clock (continuous) — the throughput
-#   n[k,l]  physical machines (integer)
-#   s[k,l]  power shards (integer, ≤ 3 per machine);  q ≤ n + 0.5·s
-#   y[k]    recipe k is used at all (binary; stage 3 only)
-# A recipe may run machines at several sloop levels at once (e.g. one
-# Manufacturer with 4 sloops and two with none) — each machine is filled
-# individually in-game, and mixing is never worse than one level per recipe.
-# Budgets: Σ l·n ≤ somersloops, Σ s ≤ shards.
-#
-# Stage 2a scores resources as the mean over resources of (net use / supply),
-# so each is measured on its own scale — 50 Water/min out of 5000 counts the
-# same as 1.2 Caterium/min out of 120. Resources marked unlimited are left out
-# of that mean entirely (and uncapped), so they're free and don't dilute the
-# rest. Stage 2b's whole-number score lets the solver round its bound up
-# (77.2 → 78 machines) and prune, which keeps shard-heavy plans fast.
-# Power is not optimised.
+# stages.
 _GOAL_TOL      = 1e-7    # relative slack on the locked goal
 _RES_TOL       = 1e-6    # relative slack on the locked resource score (numerics only)
 # With machines_first the resource stage finds its best plan early but proving
 # it to 1e-9 can take the whole time limit (a weak bound under the machine
-# lock). Stopping within 1% mirrors _MACHINE_SLACK in the default order.
+# lock).
 _RES_GAP       = 0.01    # machines_first: resources within 1% of the least
 _MACHINE_SLACK = 0.01    # stage 3 may add ≤1% more machine space for fewer recipes
 
@@ -592,11 +533,7 @@ Key = Tuple[str, str, int]
 
 
 class _Model:
-    """
-    The factory model in one OR-Tools solver. integer=True → SCIP (or CBC)
-    with integer machines, shards and sloops; integer=False → the GLOP
-    relaxation, used to derive bounds and for LP-only stages.
-    """
+    """The factory model in one OR-Tools solver."""
     BIG = 1e5   # big-M before bounds are known; replaced by tighten()
 
     def __init__(self, scenario: Scenario, usable: Dict[str, Recipe], integer: bool):
@@ -726,10 +663,7 @@ class _Model:
 
     def run(self, coeffs: Dict[Key, float], maximize: bool, time_s: Optional[float],
             gap: Optional[float] = None, nodes: Optional[int] = None) -> Optional[bool]:
-        """Solve with this objective. None = failed, else True if proven optimal
-        (within `gap`, relative, when given). self.bound holds the proven bound.
-        nodes: stop after this many branch-and-bound nodes — a limit that, unlike
-        time, gives the same plan on any machine."""
+        """Solve with this objective."""
         obj = self.s.Objective()
         obj.Clear()
         for key, a in coeffs.items():
@@ -779,11 +713,7 @@ class _Model:
                      power_bound=self.value(self.power) if self.power else None)
 
 
-# Bounds take one LP per recipe — hundreds on a big plan. Only the objective
-# changes between them, so GLOP's presolve (which discards the last basis) is
-# turned off, and they're split across threads: OR-Tools releases Python's
-# lock while it solves, and each thread has its own copy of the model.
-# Every LP is the same as one after the other, so the bounds are too.
+# Bounds take one LP per recipe — hundreds on a big plan.
 _THREADS = max(1, min(4, os.cpu_count() or 1))
 _LP_WARM = "use_preprocessing:false use_dual_simplex:false"
 
@@ -830,25 +760,7 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
           bounds: Optional[Dict[str, float]] = None,
           seed: Optional[_Plan] = None,
           known: Optional[dict] = None) -> Optional[_Plan]:
-    """
-    Run the stages. Returns None when the scenario is infeasible.
-    sloop_caps: at most this many sloops per recipe (from _dive_sloops).
-    goal_gap:   stop stage 1 once proven within this relative gap.
-    goal_time:  stage-1 time limit (default _STAGE_TIME_S[0], none).
-    goal_nodes: stage-1 node limit (none).
-    beat:       goal-only mode — stop right after stage 1 and return None, with
-                info["goal"], ["goal_bound"], ["proven"] and ["plan"] (for
-                `known`); if its goal beats this, info["alloc"] gets its sloops
-                per recipe so the caller can build with those fixed.
-    info:       receives {"goal_bound": …} after stage 1.
-    known:      stage 1's result from an earlier goal-only run of this same
-                model (its info dict): stage 1 is skipped and resumes from it.
-    seed:       a plan to start the search from (the dive's): the goal search
-                then only has to prove its bound, not also find a good plan.
-    bounds:     per-recipe throughput bounds already worked out for this
-                scenario (see _recipe_bounds) — valid under any sloop caps, so
-                the plans of one solve share them instead of re-deriving.
-    """
+    """Run the stages."""
     mip = _Model(scenario, usable, integer=True)
     lp  = _Model(scenario, usable, integer=False)    # relaxation: bounds + LP-only stages
     # What's been added to lp, so tighten() can build copies of it for threads
@@ -880,10 +792,7 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
         return m
 
     def tighten(only=None) -> None:
-        """Per-recipe max throughput under the current locks → tight big-Ms.
-        Recipes that can't run at all under the locks are switched off.
-        only: just these recipes (the others keep their earlier, looser
-        but still valid bounds)."""
+        """Per-recipe max throughput under the current locks → tight big-Ms."""
         keys = [k for k in lp.levels if only is None or k in only]
         for k, ub in _max_each(lp_copy, keys).items():
             mip.bound_recipe(k, ub)
@@ -909,8 +818,7 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
 
     # ── Stage 1: goal ──
     # Min New Alts adds two steps: with the goal kept within _NEW_ALT_TOL of
-    # its best, use the fewest alts you haven't unlocked (a count — each is a
-    # hard drive, however much it runs); then the best goal with that many.
+    # its best, use the fewest alts you haven't unlocked (a count — each is a…
     if mip.goal or mip.new_alt:
         # Integers only matter for the goal when sloops are in play
         integer_goal = mip.integer and scenario.somersloops_available > 0
@@ -953,7 +861,7 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
                 proven &= ok
                 # Keep the chosen alts and leave the rest out entirely — a far
                 # easier model for the later stages than a count constraint
-                # (read the choice first: changing the model voids the solution)
+                # (read the choice first: changing the model voids the solution)…
                 dropped = [k for k in mip.new_alt_recipes if mip.y[k].solution_value() < 0.5]
                 for k in dropped:
                     mip.bound_recipe(k, 0.0)
@@ -982,8 +890,6 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
     # ── Stage 2: lean ──
     # Default order: (a) least raw resources, then (b) least machine space —
     # resources are the finite thing, so they are never traded for machines.
-    # machines_first swaps the two: least machine space, then the least
-    # resources among plans that small.
     unlimited = set(scenario.unlimited_resources)
     supplied = [it for it, v in scenario.available_resources.items()
                 if v > 0 and it not in unlimited]
@@ -1022,11 +928,6 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
 
     def lean_machines() -> bool:
         # Least machine space (whole machines weighed by the room they take).
-        # A whole-number score (space in Smelter units) lets the solver round its
-        # bound up and prune — what keeps shard-heavy plans fast. Stage 3 may
-        # add _MACHINE_SLACK anyway, so proving the minimum more tightly than
-        # that is wasted search: stop within that gap, then allow at most
-        # _MACHINE_SLACK over the proven minimum in total.
         nonlocal proven, best
         ok = mip.run(mip.space, False, _STAGE_TIME_S[1], gap=_MACHINE_SLACK)
         if ok is None:
@@ -1054,8 +955,6 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
     # ── Stage 3: clean ──
     # 3a: fewest recipes + duplicate producers (a half-integer score, quick to
     # prove); 3b: with that locked, the least machine space among such plans.
-    # Scored in half-recipes (×2) on integer variables, so the solver knows the
-    # score is whole and can round its bound — much quicker to prove.
     obj: Dict[Key, float] = {}
     for k, yv in mip.y.items():
         obj[("y", k, 0)] = 2.0
@@ -1082,7 +981,7 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
     mip.ct(-mip.inf, mip.value(obj) + 1e-6, obj)
     # Stage 2 proved no plan takes less space than its floor, and 3b only adds
     # locks — so the floor is a valid cut, and the search starts its bound there
-    # instead of at a weak relaxation (it often proves at once)
+    # instead of at a weak relaxation (it often proves at once)…
     floor = getattr(mip, "space_floor", None)
     if floor:
         mip.ct(floor - 1e-6, mip.inf, mip.space)
@@ -1104,29 +1003,17 @@ def _plan(scenario: Scenario, usable: Dict[str, Recipe], warnings: List[str],
 
 # ── Somersloop dive ───────────────────────────────────────────────────────────
 # Somersloops are what makes big plans slow for the exact search: whole sloops
-# in whole machines across hundreds of recipes. The dive decides them on the
-# continuous relaxation instead — the same matrix, where co-binding chains are
-# balanced jointly — and then only needs whole numbers for one recipe at a time:
-#   1. solve the relaxation (sloops, shards, machines fractional) → the ceiling
-#   2. fix the recipe whose sloop count is closest to whole to that whole number
-#   3. re-solve so every other chain re-balances around it; repeat until all whole
-# One warm LP per fixed recipe. The plan is then built with those counts as
-# per-recipe caps, and certified against the ceiling: goal ÷ ceiling is a
-# proven lower bound on how close the plan is to the best buildable one.
+# in whole machines across hundreds of recipes.
 _CERT_TARGET = 0.95   # below this, fall back to an exact goal search (to 1 − target)
 _POLISH_BELOW = 0.99  # below this, give the exact goal search a short try too
 # The polish's budget, in branch-and-bound nodes rather than seconds, so a
-# scenario gives the same plan however fast the machine is. 300 nodes matched
-# or beat the old 3-second limit on every stress case (150 lost 0.2% on one).
+# scenario gives the same plan however fast the machine is.
 _POLISH_NODES = 300
 
 
 # ── Why a plan can't be made ─────────────────────────────────────────────────
 # When the goals can't all be met, a quick continuous model (machines
-# fractional, no shards or sloops) says by how much: the least extra supply
-# that would meet every exact and minimum goal, how much of each such goal
-# what you have can make on its own, and which alternates you haven't
-# unlocked would close the gap.
+# fractional, no shards or sloops) says by how much: the least extra supply…
 _RAW_ITEMS: Dict[int, Set[str]] = {}
 
 def _raw_items(all_recipes: Dict[str, Recipe]) -> Set[str]:
@@ -1139,10 +1026,7 @@ def _raw_items(all_recipes: Dict[str, Recipe]) -> Set[str]:
 
 def _relaxed(scenario: Scenario, all_recipes: Dict[str, Recipe], slack: bool,
              most: Optional[str] = None, alts: Set[str] = frozenset(), alone: bool = False) -> Optional[dict]:
-    """The continuous model. slack: extra supply allowed (raw items and imports),
-    its total minimised — {"short": {item: extra/min}, "recipes": {key: rate}}.
-    most: no slack — the most of that item it can make with the other goals
-    met (alone: with no other goals)."""
+    """The continuous model."""
     sc = _dc_replace(scenario, objective={} if most is None else {most: 1.0},
                      alternate_recipes_enabled=sorted(set(scenario.alternate_recipes_enabled) | set(alts)))
     if most is not None:           # its own goal goes; the others stay unless `alone`
@@ -1205,12 +1089,7 @@ def _relaxed(scenario: Scenario, all_recipes: Dict[str, Recipe], slack: bool,
 def diagnose(scenario: Scenario, all_recipes: Dict[str, Recipe]) -> dict:
     """Why the goals can't be met, and what would meet them:
     {"short": {item: extra/min}, "has": {item: per min now},
-     "most": {goal: [most it can make with the other goals met, asked]},
-     "alone": {goal: [most on its own, asked]} (when the others can't be met anyway),
-     "alts": {"use": [alternates], "short": {item: extra still}} (alternates
-     you haven't unlocked that close or narrow the gap), "fits_relaxed": True
-     when the continuous model fits — then it's whole machines, the power cap,
-     shards or sloops}."""
+    "most": {goal: [most it can make with the other goals met, asked]}…"""
     sc = _with_unlimited(scenario)
     base = _relaxed(sc, all_recipes, slack=True)
     if base is None:
@@ -1296,13 +1175,7 @@ def _fractional_ceiling(scenario: Scenario, usable: Dict[str, Recipe]) -> Option
 def spread_budget(scenarios: Dict[str, Scenario], all_recipes: Dict[str, Recipe],
                   shards: int, sloops: int, steps: int = 30) -> dict:
     """Share a number of somersloops and power shards out across factories
-    where they do the most. Sloops raise a goal: each goes where it raises one
-    the most, as a share of that goal without any. Shards don't (machines are
-    unlimited) — they save machines: each goes where it saves the most machine
-    space, with every goal held at its best. Both measured on the relaxation
-    (machines, shards, sloops fractional), where each is concave in its budget,
-    so handing out equal chunks greedily is the best split. Sloops first, then
-    shards on top. Returns {key: {shards, sloops, goal0, goal, space0, space}}."""
+    where they do the most."""
     prep = {}
     for k, sc in scenarios.items():
         u = _with_unlimited(sc)
@@ -1397,13 +1270,9 @@ def _dive_sloops(scenario: Scenario, usable: Dict[str, Recipe]
 
 # ── Machine layouts ───────────────────────────────────────────────────────────
 def _layout_groups(q: float, n: int, shards: int) -> List[Tuple[int, float, int]]:
-    """
-    Physical layout for n machines delivering q machine-equivalents with the
+    """Physical layout for n machines delivering q machine-equivalents with the
     given shards: [(count, clock_fraction, shards_each)], at most three groups —
-    fully-sharded machines at 250%, one partly-sharded machine, and the rest.
-    Machines without shards run at 100% unless no shards are used at all, in
-    which case all n share the load evenly.
-    """
+    fully-sharded machines at 250%, one partly-sharded machine, and the rest."""
     if n <= 0:
         return []
     if shards <= 0:
@@ -1467,11 +1336,7 @@ def _min_shards(q: float, n: int) -> Optional[int]:
 # ── Main solve ────────────────────────────────────────────────────────────────
 def solve(scenario: Scenario, all_recipes: Dict[str,Recipe],
           machine_meta: Optional[Dict] = None) -> SolveResult:
-    """Plan the factory. With a power cap, the plan is fit under it as closely
-    as the model allows: the model's power is an upper bound (see
-    _SHARD_POWER), so the first plan can sit a little under the cap. The
-    re-solves raise the model's cap by that slack, keeping a plan only if its
-    real power still fits the cap and it makes at least as much."""
+    """Plan the factory."""
     result = _solve_once(scenario, all_recipes, machine_meta)
     cap = scenario.max_power_mw
     if cap is None or cap <= 0 or not result.status.startswith("Optimal"):
@@ -1542,11 +1407,8 @@ def _solve_once(scenario: Scenario, all_recipes: Dict[str,Recipe],
                 use_alloc, use_known, use_seed = alloc, first, None
                 if first["goal"] / ceiling < _POLISH_BELOW:
                     # Try the exact goal search, seeded with the dive's plan:
-                    #  • below the target (whole machines make the fractional
-                    #    ceiling loose): run until proven within the target —
-                    #    its bound respects whole machines;
-                    #  • otherwise: a short polish, kept only if it beats the dive.
-                    # Either way the tighter of the two bounds certifies.
+                    # • below the target (whole machines make the fractional
+                    # ceiling loose): run until proven within the target…
                     info: dict = {}
                     below = first["goal"] / ceiling < _CERT_TARGET
                     _plan(model_sc, usable, [],
@@ -1556,9 +1418,7 @@ def _solve_once(scenario: Scenario, all_recipes: Dict[str,Recipe],
                           goal_nodes=None if below else _POLISH_NODES,
                           beat=first["goal"], info=info, bounds=rb, seed=first.get("plan"))
                     if "alloc" in info:
-                        # Better placement. Its goal search ran under a time
-                        # limit, so the build searches again with the sloops
-                        # fixed — often finding more — starting from its plan
+                        # Better placement.
                         use_alloc, use_known, use_seed = info["alloc"], None, info.get("plan")
                     bound = info.get("goal_bound")
                     if bound and bound > 1e-9:
@@ -1675,7 +1535,7 @@ def _solve_once(scenario: Scenario, all_recipes: Dict[str,Recipe],
         net = supply + produced - consumed
         # Rounding (each flow to 4 places) and the solver's tolerance leave
         # crumbs: under 0.005/min, or a millionth-scale share of what flows,
-        # it's nothing — never a "0.00" byproduct
+        # it's nothing — never a "0.00" byproduct…
         if abs(net) > max(_CRUMB, 1e-5 * max(supply, produced, consumed)):
             net_items[item] = round(net, 4)
         if supply > 0 and consumed > 1e-5:
@@ -1771,20 +1631,7 @@ def _solve_once(scenario: Scenario, all_recipes: Dict[str,Recipe],
 def analyse(scenario: Scenario, all_recipes: Dict[str, Recipe],
             flows: List[dict], usable: Optional[Dict[str, Recipe]] = None,
             plan_goal: Optional[float] = None) -> dict:
-    """
-    What limits the plan — for the Analysis window. Runs on the continuous
-    relaxation of the planning model (fractional machines; shards, the machine
-    cap and every budget included) with the plan's somersloops held where the
-    plan put them, and with any new alt the plan chose not to use left out.
-    One warm model; every number is a few LP solves.
-
-      shadow_prices[r]     goal gained per extra unit/min of resource r
-      saturation_points[r] supply of r beyond which more r stops helping —
-                           exact: the least r that reaches the best goal with r
-                           unlimited (None when more r never stops helping)
-      limits[b]            goal gained per extra power shard / MW of power cap
-    (Which alternates to unlock: suggest_alts.)
-    """
+    """What limits the plan — for the Analysis window."""
     if usable is None:
         usable, _ = prune_recipes(scenario, all_recipes)
     out = {"shadow_prices": {}, "saturation_points": {}, "limits": {}}
@@ -1808,11 +1655,9 @@ def analyse(scenario: Scenario, all_recipes: Dict[str, Recipe],
     finite = [it for it, v in sc.available_resources.items()
               if v > 0 and it not in unlimited and it in lp.res_ct]
     T = _STAGE_TIME_S[0]
-    goal_best = None
     if lp.goal:
         if lp.run(lp.goal, True, T) is None:
             return out
-        goal_best = lp.value(lp.goal)
         def price(ct) -> float:
             try:
                 return round(max(0.0, ct.dual_value()), 6)
@@ -1846,22 +1691,12 @@ def analyse(scenario: Scenario, all_recipes: Dict[str, Recipe],
 
 # ── Alternates worth unlocking ────────────────────────────────────────────────
 # The best plan with every alternate you haven't unlocked, in the analysis
-# model (machines fractional), against the plan with none of them: the ones it
-# uses, in the order to unlock them — each the one that adds most on top of
-# those before it — with what each adds:
-#   output     more of the goal with your supply and limits (% of now)
-#   resources  less of your resources for the same output (%, supply uncapped)
-#   machines   less machine space for that output, using no more of your
-#              resources than now (Smelter units)
-# An alternate the factory has turned on but you haven't unlocked counts as
-# new: the baseline is your unlocked ones only.
+# model (machines fractional), against the plan with none of them: the ones it…
 _SUGGEST_MAX = 12
 _GAIN = {"output": 0.1, "resources": 0.1, "machines": 0.5}   # less than this adds nothing
 
 class _AltLab:
-    """One copy of the analysis model for trying alternates on and off. Only
-    their columns' bounds change between solves, so GLOP keeps its basis
-    (presolve off) and each solve starts from the last."""
+    """One copy of the analysis model for trying alternates on and off."""
     def __init__(self, sc: Scenario, usable: Dict[str, Recipe], cand: List[str]):
         self.lp = lp = _Model(sc, usable, integer=False)
         lp.s.SetSolverSpecificParametersAsString(_LP_WARM)
@@ -1892,9 +1727,7 @@ class _AltLab:
     def priced(self, keys, maximize: bool) -> List[str]:
         """Of these (switched off), the ones that could improve the last solve:
         their chain priced at its items' shadow prices — what each item is worth
-        anywhere in the factory, so what it frees flows to every other chain —
-        pays. One that doesn't can't improve the plan at all (LP optimality:
-        the plan stays optimal with its column allowed)."""
+        anywhere in the factory, so what it frees flows to every other chain…"""
         eps = 1e-9
         return [k for k in keys if any((v.reduced_cost() > eps) if maximize else (v.reduced_cost() < -eps)
                                        for v in self.cols[k])]
@@ -1902,12 +1735,7 @@ class _AltLab:
     def cost(self, on, target, within=None, space=True, price=None):
         """(least resource score, least space using no more resources than
         `within` — or than the least — or None if not asked, the candidates
-        that plan runs) for the target output, within the factory's supply —
-        the plans a solve could make, as a solve ranks them (resources, then
-        space). Lifting the caps instead would let the baseline overdraw a
-        resource to spread its load: a plan no solve makes, often far bigger.
-        price: candidates to price on the measure's own solve (see priced) —
-        then (…, the ones that could improve it) as a fourth item."""
+        that plan runs) for the target output, within the factory's supply…"""
         self.only(on)
         lp, T = self.lp, _STAGE_TIME_S[0]
         held = lp.ct(target - max(1e-9, abs(target) * 1e-7), lp.inf, lp.goal) if lp.goal and target is not None else None
@@ -1935,14 +1763,8 @@ class _AltLab:
 
 def suggest_alts(scenario: Scenario, all_recipes: Dict[str, Recipe]) -> dict:
     """{"all": {output, resources, machines} with every one on,
-        "steps": [{key, output, resources, machines}] — in unlock order, each
-        what it adds to the ones above (as % of now / space units),
-        "on": [keys among them this factory has turned on]}
-    Pruned like a solve (prune_recipes, the new ones allowed). Each round,
-    one solve prices every candidate's chain at the plan's shadow prices
-    (what freed resources are worth to the other chains): only those that
-    could gain are solved, in parallel on warm copies of the model, and
-    resources and space only when output doesn't decide the order."""
+    "steps": [{key, output, resources, machines}] — in unlock order, each
+    what it adds to the ones above (as % of now / space units)…"""
     out: dict = {"all": None, "steps": [], "on": []}
     unlocked = set(scenario.unlocked_alt_recipes)
     new = {k for k, r in all_recipes.items() if r.alternate and k not in unlocked}
@@ -1990,8 +1812,7 @@ def suggest_alts(scenario: Scenario, all_recipes: Dict[str, Recipe]) -> dict:
     def full(on) -> Optional[dict]:
         # What solving with these gives: the most output, then the plan a solve
         # makes there (least resources, then least space) against today's —
-        # so more output shows what it costs in space, not what it would save
-        # at today's output. With no more output, that's today's output.
+        # so more output shows what it costs in space, not what it would save…
         m = {"output": 0.0}
         g = g0
         if has_goal and g0:
@@ -2027,10 +1848,7 @@ def suggest_alts(scenario: Scenario, all_recipes: Dict[str, Recipe]) -> dict:
         pool = sorted(left)
         # the next to unlock: most output added, then resources, then space —
         # a gain too small to count (_GAIN) counts as none; each measure is
-        # only taken for the ones still tied on the ones before it
-        # Each measure: one solve with the ones chosen so far prices every
-        # candidate's chain; only those that could gain are solved, the rest
-        # gain nothing on it (they stay at what the chosen ones give)
+        # only taken for the ones still tied on the ones before it…
         got: Dict[str, dict] = {k: {} for k in pool}
         if has_goal and g0:
             lab.goal(set(chosen))
@@ -2087,9 +1905,7 @@ def suggest_alts(scenario: Scenario, all_recipes: Dict[str, Recipe]) -> dict:
 def alts_everywhere(scenarios: Dict[str, Scenario], all_recipes: Dict[str, Recipe]) -> List[dict]:
     """Every alternate you haven't unlocked, by what it adds to your factories
     as they are, each on its own: per factory, more output (% of now) or — no
-    more to make — fewer resources for the same (%). Ranked by the output it
-    adds summed over the factories, then the resources it saves.
-    [{key, output: {factory: %}, resources: {factory: %}}]."""
+    more to make — fewer resources for the same (%)."""
     found: Dict[str, dict] = {}
     for fk, scenario in scenarios.items():
         unlocked = set(scenario.unlocked_alt_recipes)
@@ -2126,10 +1942,7 @@ def alts_everywhere(scenarios: Dict[str, Scenario], all_recipes: Dict[str, Recip
 
 def needs(scenario: Scenario, all_recipes: Dict[str, Recipe], item: str, rate: float) -> dict:
     """What `rate`/min of `item` takes that this factory can't give it: the
-    fewest per minute to bring in, made with the recipes it may use.
-    {"bring": {item: /min} — parts it can't make here, and resources it has
-    too little of; "status"}. A part it can make here is made here, never
-    brought (unless there's no other way)."""
+    fewest per minute to bring in, made with the recipes it may use."""
     sc = _with_unlimited(scenario)
     # (not the converter's ore swaps: what's short is the resource itself)
     allowed = {k: r for k, r in all_recipes.items() if r.machine != "Converter"

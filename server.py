@@ -4,7 +4,7 @@ Satisfactory Factory Planner — HTTP Server
 Single-file stdlib HTTP server. No Flask, no Vite, no Node.
 Serves index.html + frontend/* statically and handles /api/* in-process.
 
-Intended to be imported and started by app.py.
+Run it (python server.py [port]) for a desktop window, or your browser.
 Can also be run directly for browser-only use:
 
     python server.py
@@ -12,7 +12,7 @@ Can also be run directly for browser-only use:
 """
 
 import gzip, json, math, os, re, shutil, sys, tempfile, threading, time
-from http.server import HTTPServer, BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import yaml
@@ -137,11 +137,7 @@ _scenario_load_cache: dict = {}   # {(name, mtime): dict}
 
 # ── Solve result cache ────────────────────────────────────────────────────────
 # The last solve of each scenario is kept in scenarios/.results/<key>.json with
-# a signature of everything that determines it, so reopening a scenario shows
-# its last plan at once and re-solving unchanged inputs is instant. The
-# signature covers the solver inputs (not name/description/notes), the
-# unlocked alts, the solve modifiers, and the recipe data + solver code
-# themselves — editing either invalidates every cached plan.
+# a signature of everything that determines it, so reopening a scenario shows…
 import hashlib
 from collections import OrderedDict
 from dataclasses import asdict, replace as _dc_replace
@@ -166,7 +162,7 @@ def _signature(s: Scenario, styles=()) -> str:
 def key_of(name: str) -> str:
     """The key a factory is saved under (and its plan cached under): its name
     with spaces as _, lower case, ASCII letters, digits, _ and - only, so it's a
-    filename on any system. The frontend's keyOf is the same."""
+    filename on any system."""
     return "".join(ch for ch in "_".join(str(name).split()).lower()
                    if (ch.isascii() and ch.isalnum()) or ch in "_-") or "factory"
 
@@ -197,7 +193,7 @@ def _num(v, default=0.0, lo=None):
 def _clean_layout(v):
     """The floor planner's layout, kept to what it is: floors [{w, d}] (1–60
     foundations each, at most 20 floors) and blocks of a line's machines on
-    them (whole metres, a quarter turn 0–3). None if there's nothing to keep."""
+    them (whole metres, a quarter turn 0–3)."""
     if not isinstance(v, dict):
         return None
     floors = [{"w": int(min(60, max(1, _num(f.get("w"), 12, 1)))), "d": int(min(60, max(1, _num(f.get("d"), 12, 1)))),
@@ -259,7 +255,7 @@ def _clean_layout(v):
 def _clean_scenario(d) -> dict:
     """A scenario from the browser, made safe to save and solve: numbers are
     numbers, rows without an item are dropped, rates and counts never negative,
-    lists are lists of strings. Everything else is kept as it came."""
+    lists are lists of strings."""
     if not isinstance(d, dict):
         raise _BadRequest("A scenario is a JSON object")
     out = {k: v for k, v in d.items() if k not in ("_auto", "_renamed_from")}   # how it was sent, not what it is
@@ -322,8 +318,7 @@ def _clean_scenario(d) -> dict:
     return out
 
 # Entries are gzipped compact JSON (≈10× smaller); plain .json files from
-# before are still read and replaced on the next write. The folder keeps the
-# _RESULTS_KEEP most recently written scenarios.
+# before are still read and replaced on the next write.
 _RESULTS_KEEP = 64
 
 def _cache_paths(key: str):
@@ -410,9 +405,7 @@ def _set_dual_cache(s, result_dict: dict, usable=None) -> None:
 
 # ── Blackboard ────────────────────────────────────────────────────────────────
 # Every saved scenario is a whole factory, a black box on the board showing
-# only what it imports and exports (network.factory_io), from its last plan
-# when that plan still matches the scenario. The board's layout — card
-# positions, links between factories, belt and pipe tiers — is one file.
+# only what it imports and exports (network.factory_io), from its last plan…
 BOARD_PATH = HERE / "data" / "blackboard.yaml"
 
 def _load_board() -> dict:
@@ -424,8 +417,7 @@ def _load_board() -> dict:
 
 def _paths(raw, have=None) -> list:
     """Paths [{stops, loop, mode, trip_min}] from what came in — [{a, b, …}]
-    is a path of two stops. A stop twice in a row, or unknown (have), goes;
-    under two stops left, the path goes."""
+    is a path of two stops."""
     out = []
     for r in raw if isinstance(raw, list) else []:
         if not isinstance(r, dict):
@@ -460,10 +452,7 @@ def _save_board(layout: dict) -> None:
     BOARD_PATH.write_text(yaml.safe_dump(_clean_board(layout), sort_keys=False), encoding="utf-8")
 
 # What a factory owes: other factories' "From factories" imports from it and its
-# own "To storage" are claims on its outputs. Solving it makes at least those
-# (min_produce), so what's promised keeps being made. A cached plan stays
-# good when it was solved owing no more than now and still makes what's owed —
-# so a new claim it already covers needs no re-solve.
+# own "To storage" are claims on its outputs.
 STORAGE = "@storage"   # the taker for what a factory sends to storage
 
 def _scenario_files() -> list:
@@ -504,8 +493,7 @@ def _claims(files) -> dict:
 
 def _owed(key: str, claims: dict, s: Scenario, storage=None) -> dict:
     """What factory `key` must make for others, as its solve can hold it:
-    an exact (must_produce) amount stays as it is, an at-most caps it.
-    storage: its To storage as being solved now, in place of the saved one."""
+    an exact (must_produce) amount stays as it is, an at-most caps it."""
     owed: dict = {}
     for it, by in (claims.get(key) or {}).items():
         for who, r in by.items():
@@ -594,7 +582,7 @@ def _network_sites(keys) -> list:
             made = dict(held)          # all it makes now — kept here, or shipped on
             # What the other factories in this network take from it is theirs —
             # the network routes it — so it isn't also held here (its plan's
-            # output counts it once already)
+            # output counts it once already)…
             for it, by in (claims.get(key) or {}).items():
                 taken = sum(r for who, r in by.items() if who in keys and who != key)
                 if taken and it in held:
@@ -618,8 +606,7 @@ def _network_sites(keys) -> list:
 
 def _nearby(keys, files: dict, km: float):
     """Free nodes within km of each factory's own nodes, as more it could mine:
-    ({key: {resource: /min at its miner, 100%}}, {key: {resource: [node ids, nearest first]}}).
-    Free: no saved factory mines it. Nodes and oil only (wells and geysers aside)."""
+    ({key: {resource: /min at its miner, 100%}}, {key: {resource: [node ids, nearest first]}})."""
     nodes = supply.map_nodes()
     taken = {i for d in files.values() for r in d.get("resource_nodes") or [] for i in r.get("nodes") or []}
     import math
@@ -744,8 +731,7 @@ def _draw(result) -> float:
 def _grid_status() -> dict:
     """The grid's balance as the Power tab has it (factories with a current
     plan, extractors, generators, geothermal) — on average and with every
-    geyser at its low — and, when it's short, the factories whose machines
-    draw more than in their plan before."""
+    geyser at its low — and, when it's short, the factories whose machines…"""
     saved, _ = _saved_factories()
     grid = _grid()
     used = made = geo = 0.0
@@ -816,13 +802,7 @@ def _build_list() -> list:
     return out
 
 def _build_progress(where: str = None) -> dict:
-    """What the last save read has built of each saved factory's plan. Each
-    machine in the save counts toward a line that runs its recipe (a generator:
-    one of its kind) — the nearest factory first, by its nodes on the map, and
-    no line past what it needs. A factory's extractors are built where the
-    save mines its nodes. Per factory: {lines: {recipe: [need, built]},
-    machines_left, extractors_left, materials_left}; all of it left, and what
-    the save's storage holds ({stock})."""
+    """What the last save read has built of each saved factory's plan."""
     sv = _save_nodes()
     if "machines" not in sv:
         return {"read": False}
@@ -918,10 +898,7 @@ _save_lock = threading.Lock()   # claim check + write as one step, so two saves 
 def _hold_claims(key: str, data: dict) -> list:
     """Hold a scenario to what's free when it's saved: each import at what its
     source has left (what it makes, less what the other saved factories take),
-    its storage at what it makes less what others take from it, its map nodes
-    to ones no other factory mines. Earlier rows come first. Drops imports from
-    itself. Edits data in place; returns [{kind, item|node, factory, asked, rate}]
-    for each cut."""
+    its storage at what it makes less what others take from it, its map nodes…"""
     out = _factory_outputs()
     made = {f["key"]: f["made"] for f in out["factories"]}
     claims = out["claims"]
@@ -997,8 +974,7 @@ def _write_factory(key: str, data: dict) -> None:
 def _draw_storage(key: str, data: dict) -> list:
     """Imports beyond what their source has free come out of its storage: the
     source's To storage drops by the difference, and it's saved so — what it
-    makes doesn't change, it goes to this factory instead of storage.
-    Returns [{item, factory, rate}] moved."""
+    makes doesn't change, it goes to this factory instead of storage."""
     want: dict = {}
     for r in data.get("from_factories") or []:
         src, it = r.get("factory"), r.get("item")
@@ -1072,8 +1048,7 @@ def _write_yaml(p, data) -> None:
 
 # ── Re-solve the chain ────────────────────────────────────────────────────────
 # Factories that are out of date, and everything that takes from them, solved
-# sources first: each importer is first held to what its sources make now,
-# then solved. One background job; the steps are reported as they finish.
+# sources first: each importer is first held to what its sources make now…
 _chain: dict = {"running": False, "steps": [], "todo": []}
 _chain_lock = threading.Lock()
 
@@ -1163,9 +1138,7 @@ def _chain_start(keys=None) -> dict:
 def _apply_network(flows, alts, before: dict = None) -> list:
     """Write a network plan into the factories: each factory's imports from the
     others in the plan become what the plan sends it (a typed fixed rate for
-    an item it now imports goes), and the alternates the plan has it run are
-    switched on. Returns the keys changed — re-solve them next. before (given):
-    filled with each changed factory's version kept from just before, to undo it."""
+    an item it now imports goes), and the alternates the plan has it run are…"""
     sites = {f["from"] for f in flows} | {f["to"] for f in flows} | set(alts)
     into: dict = {}
     for f in flows:
@@ -1207,9 +1180,7 @@ def _apply_network(flows, alts, before: dict = None) -> list:
 
 # ── History ───────────────────────────────────────────────────────────────────
 # Each save that changes a scenario keeps the version it replaces
-# (scenarios/.history/<key>/<time>.yaml): the _HISTORY_KEEP latest, plus up to
-# _HISTORY_CONFIRMED you confirm (kept until you unconfirm them), so a change
-# can be undone.
+# (scenarios/.history/<key>/<time>.yaml): the _HISTORY_KEEP latest, plus up to…
 HISTORY_DIR = SCENARIOS_DIR / ".history"
 _HISTORY_KEEP = 5
 _HISTORY_CONFIRMED = 5
@@ -1235,8 +1206,7 @@ _HISTORY_GAP = 600    # s: a save by itself this soon after the last save keeps 
 def _history_keep(key: str, new: dict = None, auto: bool = False) -> str:
     """Keep the saved version of key before it's replaced — unless new is the
     same, or it's already the newest kept, or (auto: saved by itself as you
-    work) it was itself saved in the last few minutes: one version per spell
-    of work, not one per change. Returns its id (or "").""" 
+    work) it was itself saved in the last few minutes: one version per spell…""" 
     p = SCENARIOS_DIR / f"{key}.yaml"
     if not p.exists():
         return ""
@@ -1369,8 +1339,7 @@ def _history(key: str) -> list:
 
 # ── Backup ────────────────────────────────────────────────────────────────────
 # Everything that's yours in one zip: the factories, their history and plans,
-# the board, progress, unlocks, your save's nodes and your map picture. Kept in
-# backups/ (git-ignored); restoring first backs up what's there now.
+# the board, progress, unlocks, your save's nodes and your map picture.
 BACKUP_DIR = HERE / "backups"
 _BACKUP_MAX = 300 * 2**20          # unpacked, at most
 _BACKUP_BEFORE_KEEP = 3            # the automatic "before restore" ones kept
@@ -1446,8 +1415,7 @@ def _backups() -> list:
 
 def _backup_restore(raw: bytes) -> dict:
     """Put a backup back: what's yours now is replaced by what's in it (and
-    first backed up itself). Anything in the zip that isn't a planner file is
-    refused, not skipped."""
+    first backed up itself)."""
     import io
     import zipfile
     try:
@@ -1518,9 +1486,7 @@ def keyOf(name: str) -> str:
 
 # ── Factories from a save ─────────────────────────────────────────────────────
 # The nodes a save mines that no factory here has, grouped into sites (each
-# within _SITE_GAP of another of its nodes); each machine built goes to the
-# nearest site (within _SITE_REACH of one of its nodes). A site's goals are
-# what its machines make that none of them uses — the ends of its lines.
+# within _SITE_GAP of another of its nodes); each machine built goes to the…
 _SITE_GAP, _SITE_REACH = 350.0, 1000.0
 
 def _save_sites() -> list:
@@ -1691,10 +1657,7 @@ def _map_settings() -> dict:
 
 # The picture is big (the game's: 8192 × 8192 — seconds to decode), so the map
 # shows it as tiles, like an online map: level 0 the whole picture in one
-# 2048-pixel tile, level 1 in 2 × 2, level 2 in 4 × 4 — only those in view are
-# loaded, at the level the zoom needs. The browser cuts them once from the
-# full picture (no image library needed here); they're kept in
-# data/map_tiles/<picture>/ and stale once the picture is newer.
+# 2048-pixel tile, level 1 in 2 × 2, level 2 in 4 × 4 — only those in view are…
 _TILE_LEVELS = 3
 
 def _map_source():
@@ -1749,10 +1712,7 @@ def _extras(data: dict) -> dict:
             "extractor_build": supply.extractor_build(data)}
 
 def _run_solve_job(job_id: str, s, all_recipes, machine_meta, cache=None, owed=None, data=None):
-    """Runs in a background thread; writes result into _jobs when done.
-    cache = (key, sig, base_sig, styles) to store the result under.
-    owed: what other factories and storage take from it — made at least,
-    unless it can't be, then solved without and reported as owed_unmet."""
+    """Runs in a background thread; writes result into _jobs when done."""
     try:
         owed = owed or {}
         run = _with_owed(s, owed)
@@ -1802,8 +1762,7 @@ def _progress() -> dict:
 
 def _build_scenario(b: dict) -> Scenario:
     # Inject unlocked alts from disk so they're always available to the solver
-    # without the frontend needing to send them in every request. Machines are
-    # the shared unlocked list; geysers' geothermal power adds to a power cap.
+    # without the frontend needing to send them in every request.
     unlocked = _load_unlocked_alts()
     prog = _progress()
     cap = float(b["max_power_mw"]) + supply.geothermal_mw(b) if b.get("max_power_mw") else None
@@ -1913,8 +1872,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_tagged(self, key, tag, raw, ctype, compress=True):
         """Something that changes rarely: 304 when the browser has this tag,
-        else the body (raw() — read only when it's needed), compressed once.
-        compress=False (a picture, compressed already): sent as it is, not kept."""
+        else the body (raw() — read only when it's needed), compressed once."""
         if self.headers.get("If-None-Match") == tag:
             self.send_response(304)
             self.send_header("ETag", tag)
@@ -2711,7 +2669,7 @@ class Handler(BaseHTTPRequestHandler):
             if hit is not None:
                 # Unchanged inputs: answer at once from the cache, and record it
                 # as this scenario's last solve (it may have come from another
-                # scenario with the same settings)
+                # scenario with the same settings)…
                 if _cache_read(key) != hit:
                     _cache_store(key, sig, base_sig, styles, hit["result"], hit.get("owed"), hit.get("owed_dropped", False))
                 cached = _owed_fields(hit["result"], owed, b.get("base_scenario") or b)
@@ -2815,9 +2773,12 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "Not found"})
 
 
-# ── Standalone entry point (browser-only mode) ────────────────────────────────
+# ── Starting it: a desktop window (pywebview), else your browser ─────────────
+LOG_PATH = HERE / "planner.log"
+
 
 def run(port: int = 5000):
+    """The server alone, until Ctrl+C."""
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"   http://127.0.0.1:{port}/  —  Ctrl+C to stop\n")
     try:
@@ -2826,5 +2787,60 @@ def run(port: int = 5000):
         print("\n👋 Stopped.")
 
 
+class _Tee:
+    """Output to planner.log, and to the console too when there is one (pythonw has none)."""
+    def __init__(self, log, real):
+        self.log, self.real = log, real
+    def write(self, data):
+        for f in (self.log, self.real):
+            try:
+                f and f.write(data)
+            except Exception:
+                pass
+    def flush(self):
+        for f in (self.log, self.real):
+            try:
+                f and f.flush()
+            except Exception:
+                pass
+
+
+def _console(s):
+    """s if it's a real stream (python.exe), else None (pythonw.exe has none)."""
+    try:
+        return s if s is not None and s.fileno() >= 0 else None
+    except Exception:
+        return None
+
+
+def main():
+    """python server.py [port]: the planner in a window of its own, else in your browser."""
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 5000
+    log = open(LOG_PATH, "w", buffering=1, encoding="utf-8")
+    sys.stdout, sys.stderr = _Tee(log, _console(sys.stdout)), _Tee(log, _console(sys.stderr))
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever, daemon=True).start()
+    print(f"Server ready on http://127.0.0.1:{port}/")
+    time.sleep(1.2)
+    try:
+        import webview
+    except ImportError:
+        import webbrowser
+        print(f"The planner is at http://127.0.0.1:{port}/ (Ctrl+C stops it)")
+        webbrowser.open(f"http://127.0.0.1:{port}/")
+        try:
+            while True:
+                time.sleep(60)
+        except KeyboardInterrupt:
+            pass
+        return
+    try:   # "Save as…" on a backup (pywebview 5+; otherwise it's still in backups/)
+        webview.settings["ALLOW_DOWNLOADS"] = True
+    except Exception:
+        pass
+    webview.create_window(title="Satisfactory Factory Planner", url=f"http://127.0.0.1:{port}/",
+                          width=1440, height=900, resizable=True, min_size=(920, 620))
+    webview.start(debug=False)
+
+
 if __name__ == "__main__":
-    run(int(sys.argv[1]) if len(sys.argv) > 1 else 5000)
+    main()

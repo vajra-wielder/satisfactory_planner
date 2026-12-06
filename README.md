@@ -541,7 +541,6 @@ the solver determines the optimal production plan automatically.
 
 ```text
 satisfactory-planner/
-├── app.py                desktop window (pywebview) around the server
 ├── server.py             HTTP server and API: scenarios, solves, plan cache, claims,
 │                         owed outputs, re-solve chain, history, save files, Blackboard
 ├── solver.py             the optimiser (OR-Tools: SCIP + GLOP)
@@ -554,8 +553,6 @@ satisfactory-planner/
 ├── frontend/
 │   ├── main.js           wiring, solve (and solving by itself), save/open, undo
 │   ├── state.js          shared state, every call to the server, the map's nodes
-│   ├── nav.js            getting around (go to anything, the systems, shortcuts),
-│   │                     the right panel; loads the Blackboard when it first opens
 │   ├── sidebar.js        the left panel: goals, constraints, the supply
 │   ├── ui.js             results bar, build cost and the build sheet (lines, clocks,
 │   │                     belts, splits, floor planner), Analysis (limits, what-if sliders),
@@ -604,8 +601,7 @@ Planner.bat. By hand anywhere:
 
 ```bash
 pip install -r requirements.txt     # ortools, PyYAML (and pywebview for the window, on Windows and macOS)
-python app.py          # a desktop window — or, without one, your browser opens
-python server.py       # or just the server, at http://127.0.0.1:5000
+python server.py [port]   # a desktop window — or, without one, your browser opens (port 5000)
 ```
 
 ---
@@ -618,8 +614,8 @@ node --test tests/*.test.mjs                # belt splits, the Blackboard's band
 node tests/e2e.mjs                          # every browser section, a few at once (needs Playwright)
 node tests/e2e.mjs tree build               # just those sections: sidebar, blackboard, nav, spare,
                                             # typing, infeasible, newalts, tree, build, improve
-python -m tests.stress                      # every scenario over a sloop/shard grid, a case per core
-python -m tests.stress -j 1                 # one at a time, for per-case times
+python -m tests.test_solver stress          # every scenario over a sloop/shard grid, a case per core
+python -m tests.test_solver stress -j 1     # one at a time, for per-case times
 ```
 
 The browser tests run the planner on a throwaway folder (each section its own);

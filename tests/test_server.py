@@ -336,9 +336,9 @@ class Save(unittest.TestCase):
                 + b"mExtractableResource\x00..Persistent_Level:PersistentLevel.BP_FrackingSatellite7\x00")
         chunk = zlib.compress(body)
         raw = b"HEADER" * 10 + struct.pack("<I", 0x9E2A83C1) + b"\x00" * 44 + chunk
-        self.assertEqual(supply.used_nodes(raw), ["FrackingSatellite7", "ResourceNode123"])
+        self.assertEqual(supply.read(raw)["nodes"], ["FrackingSatellite7", "ResourceNode123"])
         with self.assertRaises(ValueError):
-            supply.used_nodes(b"not a save")
+            supply.read(b"not a save")
 
     def test_reads_unlocks(self):
         def fstr(t):

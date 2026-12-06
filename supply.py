@@ -92,11 +92,8 @@ PIPES = ["Mk1", "Mk2"]
 
 def _clean_progress(raw: dict) -> dict:
     """What you've unlocked and own, for every factory:
-      miner     the miner tier — every miner runs at it
-      machines  the machines unlocked (None: not set yet — every factory's own list)
-      belt/pipe the best belt and pipe unlocked (the Blackboard's checks)
-      schematics the milestones (tier + sub-tier) and MAM research done
-                (data/game.json unlocks ids; None: not set — every recipe allowed)"""
+    miner     the miner tier — every miner runs at it
+    machines  the machines unlocked (None: not set yet — every factory's own list)…"""
     raw = raw if isinstance(raw, dict) else {}
     sch = raw.get("schematics")
     return {
@@ -166,9 +163,7 @@ def node_rate(n: dict, miner: str = "Mk3") -> float:
 
 def miner_of(data: dict) -> str:
     """The miners a factory is built with: its own tier, saved with it — or,
-    for one that hasn't one yet, the tier unlocked. A factory keeps its tier
-    when a better one is unlocked (its supply and power stay what's built);
-    it's upgraded when you say so."""
+    for one that hasn't one yet, the tier unlocked."""
     m = data.get("miner") if isinstance(data, dict) else None
     return m if m in MINER_TIERS else load_progress()["miner"]
 
@@ -271,15 +266,6 @@ def shards_used(data: dict) -> int:
 
 # ── A game save ─────────────────────────────────────────────────────────────
 # what a Satisfactory save already mines, and what it has unlocked.
-# 
-# A .sav is a header followed by zlib-compressed chunks (each starting with the
-# Unreal package tag). The machines built (what each runs, where it stands) and
-# what the storage holds are read object by object — see _objects. Every extractor in the world — miner, oil extractor,
-# resource-well extractor, geothermal generator — saves an mExtractableResource
-# property naming the node it sits on, and the game's recipe manager saves
-# mAvailableRecipes, every recipe you've unlocked. Rather than parse the whole
-# format (it changes between game versions), this inflates the chunks and reads
-# just those: the nodes you've built on, and what you've unlocked.
 
 _TAG = struct.pack("<I", 0x9E2A83C1)
 _ZLIB = (0x01, 0x5E, 0x9C, 0xDA)
@@ -303,11 +289,6 @@ def _body(raw: bytes) -> bytes:
             out.append(data)
         i = raw.find(_TAG, end)
     return b"".join(out)
-
-
-def used_nodes(raw: bytes) -> List[str]:
-    """Node ids (as in the map in data/game.json) that have an extractor on them."""
-    return read(raw)["nodes"]
 
 
 def _object_array(body: bytes, name: bytes) -> List[str]:
@@ -364,13 +345,7 @@ def schematics_done(have: set, g: dict = None) -> List[str]:
 
 # ── Objects ──────────────────────────────────────────────────────────────────
 # Each level saves a table of object headers (TOC: class, name, and for an
-# actor where it stands) and then, in the same order, each object's data:
-#   TOC:  int32 length, int32 0, int32 count, headers…
-#   data: int32 length, int32 0, int32 count, per object [int32 version,
-#         int32 migrate, int32 size, size bytes]
-# A level is found where a TOC's first header follows its count; it holds when
-# every header reads and the data's count and sizes add up exactly — so a
-# version that lays them out differently is skipped, not misread.
+# actor where it stands) and then, in the same order, each object's data…
 _HEAD = re.compile(rb"[\x00\x01]\x00\x00\x00.\x00\x00\x00/(?:Script|Game)/", re.S)
 
 
@@ -557,19 +532,7 @@ def read(raw: bytes) -> dict:
 
 # ── Building the unlocks ─────────────────────────────────────────────────────
 # The unlocks in data/game.json — what unlocks each recipe and machine in 1.0 —
-# from the open SatisfactoryTools game data (github.com/greeny/SatisfactoryTools,
-# data/data1.0.json):
-# 
-#     python supply.py unlocks path/to/data1.0.json
-# 
-#   schematics  id → {tier, name, kind}: milestones (Tier 1–9 and their
-#               sub-tiers), the HUB upgrades (Tier 0) and MAM research (kind
-#               "mam", with its tree)
-#   recipes     recipe key → the schematic that unlocks it — only those a
-#               milestone, HUB upgrade or MAM research unlocks; alternates come
-#               from hard drives (unlocked_alts) and a recipe no schematic lists
-#               (unpacking, converter swaps, generators) comes with its machine
-#   machines    machine → the schematic that unlocks it
+# from the open SatisfactoryTools game data (github.com/greeny/SatisfactoryTools…
 
 _KIND = {"EST_Milestone": "milestone", "EST_Tutorial": "hub", "EST_MAM": "mam"}
 _TREES = {"AO": "Alien Organisms", "ACarapace": "Alien Organisms", "AOrgans": "Alien Organisms", "Caterium": "Caterium",
@@ -607,10 +570,7 @@ def build_unlocks(src):
 
 # ── What the floor planner builds: costs from the game's own files ──────────
 # The game ships its recipes as JSON (CommunityResources/Docs/en-US.json, UTF-16);
-# SatisfactoryTools' data1.0.json has them too. From either: the build cost of
-# each belt, lift and pipe tier, splitters, mergers, pumps, buffers and
-# foundations; from the game's file also belt speeds and pump head lift.
-# Belts, pipes: the recipe's cost per 2 m; lifts: per 2 m of height.
+# SatisfactoryTools' data1.0.json has them too.
 LOGI_RECIPES = {
     **{f"belt:Mk{i}": f"Recipe_ConveyorBeltMk{i}_C" for i in range(1, 7)},
     **{f"lift:Mk{i}": f"Recipe_ConveyorLiftMk{i}_C" for i in range(1, 7)},

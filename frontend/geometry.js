@@ -58,12 +58,7 @@ function join(g, list, to = 1) {
   return { n, list };
 }
 
-/**
- * One belt of `rate` into exact `amounts` (summing to it). g: draw into it
- * from node `src`; null: count only. Returns { splitters, mergers, pieces:
- * [[{src, rate}] per amount], loop: streams looped back, load: the belt into
- * the first splitter } or null (too many streams).
- */
+/** One belt of `rate` into exact `amounts` (summing to it). */
 export function splitBelt(rate, amounts, g = null, src = null) {
   if (amounts.length === 1) return { splitters: 0, mergers: 0, pieces: [[{ src, rate }]], loop: 0, load: rate };
   const parts = shares(amounts);
@@ -163,12 +158,7 @@ function score(belts, outs, alloc, cap, memo) {
 }
 const better = (a, b) => { for (let k = 0; k < a.length; k++) if (Math.abs(a[k] - b[k]) > 1e-9) return a[k] < b[k]; return false; };
 
-/**
- * Belts `ins` (/min each) into exact `outs`. What comes in beyond the outputs
- * leaves as an overflow (rest: true). cap: the belt tier's /min.
- * Returns { error } or { graph: {nodes, edges}, splitters, mergers, rest,
- * loop, over, tried, merged: whether the belts are merged into one first }.
- */
+/** Belts `ins` (/min each) into exact `outs`. */
 export function design(ins, outs, { cap = Infinity, limit = 4000 } = {}) {
   ins = ins.filter(r => r > 0).map(r6); outs = outs.filter(r => r > 0).map(r6);
   if (!ins.length || !outs.length) return null;
@@ -223,11 +213,7 @@ export function design(ins, outs, { cap = Infinity, limit = 4000 } = {}) {
            loop: r6(best.alloc.reduce((s, t, i) => s + (t.length > 1 ? splitBelt(best.belts[i], t.map(x => x[1])).loop : 0), 0)) };
 }
 
-/**
- * "4 x 120 into 5 x 80 + 40 + 20 + 20": belts in, belts out. Either side is
- * rates joined by + (or commas); "n x rate" is n belts of it; each rate may be
- * a sum (ev: text → number or null). Returns { ins, outs } or null.
- */
+/** "4 x 120 into 5 x 80 + 40 + 20 + 20": belts in, belts out. */
 export function parseSplit(text, ev) {
   const m = String(text).split(/\s+(?:into|to)\s+|\s*(?:->|→|=>|>)\s*/i);
   if (m.length !== 2 || !m[0].trim() || !m[1].trim()) return null;
@@ -315,12 +301,9 @@ export function splitSVG(g, fmt, color = null) {
   return `<svg class="sp-svg" width="${W}" height="${Hpx}" viewBox="0 0 ${W} ${Hpx}">${s}</svg>`;
 }
 
-/**
- * One belt of `rate` evenly into `n` machines, as a pattern you can repeat:
- * split 2 or 3 ways, then each of those again, until there's a belt per
- * machine. n isn't 2^a·3^b: the next one up, the spare belts merged back into
- * the start (so each carries rate ÷ n). Smallest splits first: fewest splitters.
- * Returns { splits: [2, 2, 3…], ends, spare, each, load, splitters }.
+/** One belt of `rate` evenly into `n` machines, as a pattern you can repeat:
+ *  split 2 or 3 ways, then each of those again, until there's a belt per
+ *  machine.
  */
 export function feedPattern(rate, n) {
   const { n: ends, a, b } = streamCount(n);
@@ -334,15 +317,8 @@ export function feedPattern(rate, n) {
 
 // ══════════════════════════════════════════════════════════
 // BANDS BETWEEN FACTORIES
-// ══════════════════════════════════════════════════════════
-/**
- * Bands: everything moving between two factories as one band.
- *
- * One band per pair of factories, as thick as all it carries; inside, one
- * stripe per item, side by side, each as wide as its rate and in the item's
- * colour. Used for the routes on the Blackboard and for the Flows Sankey.
- * Pure functions — no DOM — so they can be checked on their own.
- */
+// ══════════════════════════════════════════════════════════…
+/** Bands: everything moving between two factories as one band. */
 // A colour per item, the same wherever it moves: one of twelve that read apart
 // on the dark board (fluids from their own blues)
 const PALETTE = ['#e6a23c', '#4fb3a9', '#d9616f', '#8f7cf0', '#7bc96f', '#e07f3a',
@@ -352,11 +328,8 @@ const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 export const itemColor = (item, fluid = false) =>
   (fluid ? FLUIDS : PALETTE)[hash(item) % (fluid ? FLUIDS.length : PALETTE.length)];
 
-/**
- * The stripes of a straight band from point p to point q: each item a line
- * of its own width, side by side across the band, centred on p–q.
- * scale: px per item/min; minPx: the thinnest a stripe is drawn.
- * Returns { width, stripes: [{ flow, w, x1, y1, x2, y2 }] }.
+/** The stripes of a straight band from point p to point q: each item a line
+ *  of its own width, side by side across the band, centred on p–q.
  */
 export function bandStripes(p, q, items, scale, minPx = 2) {
   const dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy) || 1;
@@ -378,13 +351,7 @@ export const bandScale = (bundles, maxPx = 30) =>
 
 // ── Manifolds, simulated ──────────────────────────────────────────────────────
 // A manifold is a row of splitters, a machine off each, the belt running on to
-// the next; the last machine takes the belt's end. A splitter shares what
-// arrives evenly among the outputs that can still take items — so at first the
-// machines near the start get most (½, ¼, …) and fill their input slots, and
-// only then does enough run on to the last. Given time it levels out: every
-// machine at 100% if the belt brings what they all take.
-//
-// tree: {m: need/min} a machine, or {s: [nodes]} a splitter (2 or 3 outputs).
+// the next; the last machine takes the belt's end.
 export const manifoldTree = needs => (needs.length === 1 ? { m: needs[0] } : { s: [{ m: needs[0] }, manifoldTree(needs.slice(1))] });
 
 /** Splitters of 2 and 3 that cut a belt into k equal parts (k = 2^a·3^b): the
@@ -398,9 +365,9 @@ export function evenSplit(k) {
 }
 
 /** An exact k-way split from splitters of 2 and 3: split to m = the smallest
- *  2^a·3^b ≥ k, and when m > k merge the m − k spare outputs back into the
- *  input (a loop-back balancer), so each of the k gets exactly 1/k.
- *  → {k, m, ways, splitters, loop (outputs looped back), mergers} */
+ *   2^a·3^b ≥ k, and when m > k merge the m − k spare outputs back into the
+ *   input (a loop-back balancer), so each of the k gets exactly 1/k.
+ */
 export function balancer(k) {
   let m = Math.max(1, k);
   while (!evenSplit(m)) m++;
@@ -410,9 +377,9 @@ export function balancer(k) {
 }
 
 /** The machines (their needs, in order down the belt) in groups of `sizes`, an
- *  exact early split (a balancer) feeding each group its own manifold: the tree
- *  (one equal-share node over the groups — a balancer's outputs share evenly,
- *  and one backed up sends its share on to the rest) and the balancer. */
+ *   exact early split (a balancer) feeding each group its own manifold: the tree
+ *   (one equal-share node over the groups — a balancer's outputs share evenly…
+ */
 export function groupTree(needs, sizes) {
   const groups = [];
   let at = 0;
@@ -441,10 +408,9 @@ function pour(n, f, hold, dt) {
 }
 
 /** Simulate a tree fed `rate`/min from empty: each machine takes one full stack
- *  (`hold` items) into its input slot before items pass it by; it takes up to its need plus
- *  what fills its slot. Returns {t: seconds until every machine runs at 100%
- *  for good (Infinity: never — the belt brings less than they take), first:
- *  seconds until the first does, short: /min the belt is short}. */
+ *   (`hold` items) into its input slot before items pass it by; it takes up to its need plus
+ *   what fills its slot.
+ */
 export function simulateFill(tree, rate, { hold = 100, dt = 0.25, max = 3600, settle = 15 } = {}) {
   const leaves = [];
   const walk = n => { if (n.m != null) { n._b = 0; n._in = 0; leaves.push(n); } else n.s.forEach(walk); };
@@ -473,11 +439,8 @@ export function simulateFill(tree, rate, { hold = 100, dt = 0.25, max = 3600, se
 export const groupSizes = (n, k) => { const g = Math.max(1, Math.min(k || 1, n)); return Array.from({ length: g }, (_, i) => Math.floor(n / g) + (i < n % g ? 1 : 0)); };
 
 /** The fewest groups of a block's n machines that bring every input's manifold
- *  to 100% within `limit` s. inputs: [{per (/min a machine), hold}], each fed
- *  per·n. At least `min` groups (a belt each when one belt can't carry it).
- *  A group per machine always does it (each gets exactly what it takes), so
- *  there is always an answer. → {k, sizes, t, now (as `min` groups; past
- *  the limit only Infinity), bal} */
+ *   to 100% within `limit` s.
+ */
 export function planGroups(n, inputs, limit, min = 1, opts = {}) {
   const timeOf = (k, max = opts.max) => {      // a trial stops just past the limit: over it is all it needs to know
     const sizes = groupSizes(n, k);
@@ -501,7 +464,7 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
   const order = [...ks].filter(k => k > k0).sort((a, b) => a - b);
   // the first that makes it; with opts.score (k, balancer) → cost, also the
   // next few that make it, and the cheapest of them (say, one that needs no
-  // faster belt for its loop)
+  // faster belt for its loop)…
   let best = null, after = 0;
   for (const k of order) {
     if (best && (!opts.score || ++after > 4)) break;
@@ -514,19 +477,9 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
 }
 
 /** A whole factory starting from empty, stage by stage: every block's
- *  machines take their inputs as the blocks upstream make them, so a block
- *  starts only once what feeds it arrives — `delay` s down the belt (its
- *  length over the belt's speed). A machine runs as far as its scarcest input
- *  lets it and takes up to a stack of each into its slots; what it makes goes
- *  to its output slot (a stack, `outHold`) and on down the belts as far as
- *  they carry (`cap` /min). What the block downstream can't take backs up into
- *  the output slots, and a machine whose output slot is full stops.
- *  blocks: [{n, ins: [{item, per, hold, sizes, fluid}], outs: {item: per a
- *  machine /min}, outHold: {item: a slot}, w: [each machine's clock against
- *  the average — 1 each if left out]}]; feeds: [{to (a block's index, or
- *  -1: away — a sink, storage, OUT), item, from (a block's index, or -1: from
- *  outside at `rate` /min), share (of what `from` makes of it), delay, cap}].
- *  → {t: s until every machine runs at 100% for good, done: [s per block]} */
+ *   machines take their inputs as the blocks upstream make them, so a block
+ *   starts only once what feeds it arrives — `delay` s down the belt (its…
+ */
 export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle = 15 } = {}) {
   const B = blocks.map(b => {
     const ins = b.ins.map(x => {

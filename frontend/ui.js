@@ -4,17 +4,14 @@
  * in order (the chain).
  */
 import { itemColor, design, splitSVG, feedPattern } from './geometry.js';
-import { RESULT, RECIPES, itemName, perMin, PROGRESS, MINER_TIERS, FLUIDS, BUILT, SC, mCol, MABBR, TRANSPORT, fetchDuals } from './state.js';
-import { openDock, setBadge, closeDock, dockTab } from './nav.js';
+import { RESULT, RECIPES, itemName, perMin, PROGRESS, MINER_TIERS, FLUIDS, BUILT, SC, mCol, MABBR, TRANSPORT, fetchDuals, ALL_ITEMS, fetchScenarios } from './state.js';
 import { freeNodes, takeNode, setSupplyTotal, goalOf, setGoal } from './sidebar.js';
 
 const TIERS = ['Mk1', 'Mk2', 'Mk3'];
 
 // ══════════════════════════════════════════════════════════
 // WARNINGS MODAL
-// ══════════════════════════════════════════════════════════
-// Issues: drawn in the right panel's Issues tab (renderIssues after every
-// solve), opened there (openWarn) when a solve has something to say
+// ══════════════════════════════════════════════════════════…
 export function openWarn() { renderIssues(); openDock('issues'); }
 export function renderIssues() {
   const list = document.getElementById('wmit-list');
@@ -66,7 +63,7 @@ export function closeWarn() { /* the Issues tab stays where it is */ }
 
 // ══════════════════════════════════════════════════════════
 // RESULTS BAR + BUILD COST
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 let _rbLastHTML = null;
 // Machine space in Smelter units (a Smelter = 1; see machine_space in solver.py)
 export const _fmtSpace = v => v >= 1e4 ? `${(v / 1e3).toFixed(1)}k u` : `${Math.round(v)} u`;
@@ -89,8 +86,7 @@ export function renderResultsBar() {
     .sort(([, a], [, b]) => b - a);
 
   // Power: what the factory draws (its machines and extractors) — what it
-  // takes to start it, from batteries or the grid. Its generators' output is
-  // a goal like any item, shown as power made.
+  // takes to start it, from batteries or the grid.
   const used = (RESULT.flows || []).reduce((a, f) => a + Math.max(0, f.power_mw || 0), 0) + (RESULT.extractor_power_mw || 0);
   const made = (RESULT.flows || []).reduce((a, f) => a + (f.outputs?.Power || 0), 0) + (RESULT.geothermal_mw || 0);
   const capMw = RESULT.max_power_mw;
@@ -115,7 +111,7 @@ export function renderResultsBar() {
   if (RESULT.sloops_used > 0) h += sep + st('Sloops', RESULT.sloops_used, '#a855f7');
   // The plan against the fractional ceiling: the goal with whole machines,
   // shards and sloops relaxed — no buildable plan beats it, so this is a floor
-  // on how close the plan is to the best (whole machines alone can cost a little)
+  // on how close the plan is to the best (whole machines alone can cost a little)…
   const pct = RESULT.ceiling_pct, cert = RESULT.certified_pct;
   if (pct != null) {
     const fmtc = v => (Math.abs(v - Math.round(v)) < 1e-3 ? Math.round(v) : +v.toFixed(2)).toLocaleString();
@@ -136,7 +132,7 @@ export function renderResultsBar() {
 
 // ══════════════════════════════════════════════════════════
 // BUILD COST — this factory's plan, plus any saved factories you add
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 let BC_SELF = null, BC_NAME = '';     // the open factory: its live plan stands in for its saved one
 let BL = null, BL_ASKED = false;      // /api/build-list: every saved factory (and the grid)
 const BL_PICK = new Set();
@@ -241,7 +237,7 @@ export function renderBuildCost(fresh = false) {
 
 // Everything still to build, every saved factory, from the last save read: the
 // lines short of machines, the extractors not on their nodes, and the
-// materials for all of it against what the save's storage holds
+// materials for all of it against what the save's storage holds…
 function openLeft() {
   const bp = BUILT.p;
   if (!bp) return;
@@ -269,8 +265,7 @@ function openLeft() {
 
 // ══════════════════════════════════════════════════════════
 // SAVED SCENARIOS TAB
-// ══════════════════════════════════════════════════════════
-// A factory at a glance: what it makes for its goals, its power, and whether its plan is current
+// ══════════════════════════════════════════════════════════…
 function overview(s) {
   const out = Object.entries(s.exports || {}).sort((a, b) => b[1] - a[1]);
   const fmt = v => (Math.abs(v - Math.round(v)) < 1e-3 ? Math.round(v) : +v.toFixed(1)).toLocaleString();
@@ -416,8 +411,7 @@ document.addEventListener('pin-changed', () => { _rbLastHTML = null; renderResul
 
 // ── Shards and sloops for every factory, where they do the most ──
 // Sloops where they raise a goal the most (as a share of it); shards where
-// they save the most machine space. Apply writes them into the factories and
-// re-solves them.
+// they save the most machine space.
 function spreadHTML(d) {
   const f = d.factories || [];
   if (!f.length) return '<p class="n-hint">No factory maximises a goal yet — only those grow with more.</p>';
@@ -462,17 +456,8 @@ document.addEventListener('click', e => { if (e.target.closest('#sv-spread')) op
 
 // ══════════════════════════════════════════════════════════
 // COMPARE TWO PLANS
-// ══════════════════════════════════════════════════════════
-/**
- * Compare — pin a plan, change something, see the difference.
- *
- * 📌 on the results bar keeps the plan on screen (and the factory's inputs
- * behind it). Every solve after shows, under each number, how it moved from
- * the pinned one — green better, amber worse — and Compare lays the two side
- * by side: goals, power, machines, space, each resource drawn, the machines
- * by kind and the recipes only one of them runs. "Back to the pinned" puts
- * the pinned inputs back (an undoable edit) and solves them.
- */
+// ══════════════════════════════════════════════════════════…
+/** Compare — pin a plan, change something, see the difference. */
 let PIN = null;
 export const pinned = () => PIN;
 
@@ -544,11 +529,9 @@ export function openCompare() {
 
 // ══════════════════════════════════════════════════════════
 // THE CHAIN
-// ══════════════════════════════════════════════════════════
-/**
- * The chain — re-solve factories in order: sources first, each importer held to
- * what its sources make now, then solved (server: /api/resolve-chain).
- * One run at a time; anything showing progress listens with onChain.
+// ══════════════════════════════════════════════════════════…
+/** The chain — re-solve factories in order: sources first, each importer held to
+ *  what its sources make now, then solved (server: /api/resolve-chain).
  */
 const fmtC = v => (v == null ? '—' : (Math.abs(v - Math.round(v)) < 1e-3 ? Math.round(v) : +v.toFixed(2)).toLocaleString());
 const listeners = new Set();
@@ -595,17 +578,8 @@ export function chainHTML(st) {
 
 // ══════════════════════════════════════════════════════════
 // THE BUILD SHEET
-// ══════════════════════════════════════════════════════════
-/**
- * What to place, line by line, from the last solve.
- *
- * One line per recipe the plan runs, in the order you'd build them (what's
- * made from your resources first): its machines and their clock — the even
- * clock the plan uses (least power), or all but one at 100% (easiest to set)
- * — what comes in and goes out, each with the belt (or pipe) it needs, and
- * for each input the splitters and mergers that feed every machine exactly
- * its share (geometry.js), a click away.
- */
+// ══════════════════════════════════════════════════════════…
+/** What to place, line by line, from the last solve. */
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = v => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : +v.toFixed(v < 10 ? 2 : 1)).toLocaleString();
 const pct = v => `${+(+v).toFixed(2)}%`;
@@ -697,7 +671,7 @@ export function linesText() {
 /** Wire the ⑂ buttons in `el` (after linesHTML). */
 // How one input reaches a line's machines, in words: the easy way (a manifold)
 // and the exact one (a balancer), as a pattern that repeats — per belt when
-// it takes more than one
+// it takes more than one…
 function feedHTML(f, it) {
   const rate = f.inputs[it], cr = carrier(it, rate), n = f.machines_final, m = f.machine.replace(/_/g, ' ');
   const ms = k => `${k} ${m}${k === 1 ? '' : 's'}`;
@@ -778,7 +752,7 @@ document.addEventListener('click', e => {
 
 // ══════════════════════════════════════════════════════════
 // ANALYSIS
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 /**
  * What limits the plan, where to lift it, and what-if sliders.
  */
@@ -799,7 +773,7 @@ function statCard(label, val, color) {
 
 // ── Public API ────────────────────────────────────────────
 // The Analysis is the right panel's Analysis tab: openAnalysis shows it,
-// showAnalysis draws it (whenever the tab is shown, or a solve lands while it is)
+// showAnalysis draws it (whenever the tab is shown, or a solve lands while it is)…
 export function openAnalysis() { openDock('analysis'); }
 export function showAnalysis() {
   renderAnalysis();          // render immediately with whatever we have
@@ -1030,7 +1004,7 @@ function renderAnalysis() {
 
 // A limit, with where to lift it: the nearest free nodes of it, what each
 // gives and about what that's worth (its shadow price, up to where it stops
-// helping) — add one, and the plan is solved again
+// helping) — add one, and the plan is solved again…
 function worth(dual, extra) {
   const obj = Object.entries(SC.objective || {});
   const v = dual * extra;
@@ -1058,8 +1032,7 @@ function fillFixes(el) {
 
 // ── What if: drag a supply or a fixed goal, watch the goal move ──
 // Each drag asks the server for the goal's ceiling with that one number
-// changed (fractional machines: fast enough to follow the mouse; whole
-// machines land a little under). "Use it" puts the number in the factory.
+// changed (fractional machines: fast enough to follow the mouse; whole…
 let WI_SEQ = 0;
 function whatIf(el) {
   const res = Object.entries(RESULT.source_nodes || {}).filter(([i]) => !(RESULT.unlimited_resources || []).includes(i));
@@ -1123,8 +1096,7 @@ function whatIf(el) {
 
 // ── Factories from your save ─────────────────────────────
 // The nodes your save mines that no factory has, as sites: each a factory to
-// make — its nodes picked, its goals what its machines make at the end of
-// their lines. Tick, rename, make; they're solved after.
+// make — its nodes picked, its goals what its machines make at the end of…
 export function openSites() {
   const box = document.getElementById('sites-b');
   document.querySelectorAll('.far.show').forEach(f => f.classList.remove('show'));
@@ -1156,4 +1128,320 @@ export function openSites() {
         });
     });
   });
+}
+
+// ── Navigation: the dock, the command palette, the Blackboard's loader (was nav.js) ──
+/**
+ * Getting around: the systems in a ring (the planner, then each
+ * Blackboard tab), a Go-to-anything palette, the shortcuts sheet, and the
+ * right panel (the dock).
+ *
+ *   Ctrl+K or /        go to anything: a system, a factory, an action, an item across factories
+ *   Alt+← / Alt+→      the previous / next system (also Ctrl+PgUp / PgDn,
+ *                      or the mouse wheel over the top bar or the Blackboard's tabs)
+ *   Alt+1 … Alt+9      a system by number
+ *   Alt+↑ / Alt+↓      the previous / next saved factory
+ *   ?                  every shortcut
+ *   Esc                closes what's on top
+ */
+// ── The Blackboard, loaded the first time it opens (blackboard.js) ──
+// Its tabs, in order — the systems you move between
+export const BB_TABS = [['factories', 'Between factories'], ['map', 'Map']];   // (Items: from the search box)
+let BB = null, BB_OPTS = null;
+const blackboard = () => BB || (BB = import('./blackboard.js').then(m => { m.initBlackboard(BB_OPTS); return m; }));
+export function initBlackboard(opts) { BB_OPTS = opts; }
+export const blackboardOpen = () => document.getElementById('bb-modal').classList.contains('show');
+export const blackboardTab = () => document.querySelector('#bb-tabs button.on')?.dataset.tab || 'factories';
+export const openBlackboard = () => blackboard().then(m => m.openBlackboard());
+export const goBlackboard = (tab, item) => blackboard().then(m => m.goBlackboard(tab, item));
+export function closeBlackboard() { document.getElementById('bb-modal').classList.remove('show'); }
+
+const $ = id => document.getElementById(id);
+const SYSTEMS = [['planner', 'Planner'], ...BB_TABS];
+let API = null;
+
+// ── The ring of systems ─────────────────────────────────────────────────────
+
+const current = () => (blackboardOpen() ? 1 + BB_TABS.findIndex(([t]) => t === blackboardTab()) : 0);
+
+export function goSystem(i) {
+  i = ((i % SYSTEMS.length) + SYSTEMS.length) % SYSTEMS.length;
+  if (i === 0) { if (blackboardOpen()) closeBlackboard(); }
+  else goBlackboard(SYSTEMS[i][0]);
+  showRing(i);
+}
+
+// A strip of every system with where you are, for a moment
+let ringTimer = null;
+function showRing(i) {
+  let el = $('nav-ring');
+  if (!el) { el = document.createElement('div'); el.id = 'nav-ring'; document.body.appendChild(el); }
+  el.innerHTML = SYSTEMS.map(([, label], k) => `<span class="${k === i ? 'on' : ''}"><kbd>${k + 1}</kbd>${label}</span>`).join('');
+  el.classList.add('show');
+  clearTimeout(ringTimer);
+  ringTimer = setTimeout(() => el.classList.remove('show'), 1300);
+}
+
+function toast(text) {
+  let el = $('nav-ring');
+  if (!el) { el = document.createElement('div'); el.id = 'nav-ring'; document.body.appendChild(el); }
+  el.innerHTML = `<span class="on">${text}</span>`;
+  el.classList.add('show');
+  clearTimeout(ringTimer);
+  ringTimer = setTimeout(() => el.classList.remove('show'), 1300);
+}
+
+// The wheel over a strip of tabs moves along it, one step per notch
+function wheelSteps(el, step, skip = null) {
+  let acc = 0, last = 0;
+  el.addEventListener('wheel', e => {
+    if (skip && e.target.closest(skip)) return;   // a list in there scrolls as usual
+    e.preventDefault();
+    acc += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    const now = performance.now();
+    if (Math.abs(acc) < 40 || now - last < 180) return;
+    last = now;
+    step(acc > 0 ? 1 : -1);
+    acc = 0;
+  }, { passive: false });
+}
+
+// ── Saved factories, one after another ──────────────────────────────────────
+
+function stepFactory(d) {
+  fetchScenarios().then(list => {
+    if (!list.length) { toast('No saved factories yet'); return; }
+    const at = list.findIndex(f => f.key === API.currentFactory());
+    const k = at < 0 ? (d > 0 ? 0 : list.length - 1) : (at + d + list.length) % list.length;
+    if (blackboardOpen()) closeBlackboard();
+    API.openFactory(list[k].key);
+    toast(`${list[k].name}  <small>${k + 1} of ${list.length}</small>`);
+  });
+}
+
+// ── Go to anything ──────────────────────────────────────────────────────────
+
+let PAL = { items: [], sel: 0, factories: [] };
+const PART = 'On this factory\'s tree';   // parts (the find box's), after the factories and actions
+
+function entries(q) {
+  const out = [];
+  SYSTEMS.forEach(([t, label], i) => out.push({ group: 'Go to', label, keys: `Alt+${i + 1}`, run: () => goSystem(i) }));
+  PAL.factories.forEach(f => out.push({ group: 'Factory', label: f.name, keys: f.key === API.currentFactory() ? 'open' : '',
+                                        run: () => { if (blackboardOpen()) closeBlackboard(); API.openFactory(f.key); } }));
+  API.actions.forEach(a => out.push({ group: 'Do', label: a.label, keys: a.keys || '', run: a.run }));
+  if (q.length >= 2)
+    ALL_ITEMS.forEach(it => out.push({ group: 'Across factories', label: itemName(it), keys: '', run: () => goBlackboard('items', it) }));
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return out.filter(e => e.group !== 'Across factories');
+  // a sum or belts: worked out, first; parts on the tree after the factories and actions
+  const found = API.find?.(q) || [], first = found.filter(e => e.group !== PART), parts = found.filter(e => e.group === PART);
+  if (first.length) return [...first, ...out.filter(e => e.group !== 'Across factories' && words.every(w => `${e.label} ${e.group}`.toLowerCase().includes(w)))].slice(0, 60);
+  const at = out.findIndex(e => e.group === 'Across factories');
+  out.splice(at < 0 ? out.length : at, 0, ...parts);
+  const hay = e => `${e.label} ${e.group}`.toLowerCase();
+  return out.filter(e => e.group === PART || words.every(w => hay(e).includes(w)))
+    .map(e => ({ e, s: (e.label.toLowerCase().startsWith(words[0]) ? 0 : 1) + (e.group === 'Across factories' ? 2 : 0) + (e.group === PART ? 0.5 : 0) }))
+    .sort((a, b) => a.s - b.s).map(x => x.e).slice(0, 60);
+}
+
+function renderPal() {
+  const q = $('nav-pal-q').value.trim();
+  PAL.items = entries(q);
+  PAL.sel = Math.min(PAL.sel, Math.max(0, PAL.items.length - 1));
+  let group = '';
+  $('nav-pal-list').innerHTML = PAL.items.length ? PAL.items.map((e, i) => {
+    const head = e.group !== group ? `<div class="np-g">${(group = e.group)}</div>` : '';
+    return `${head}<div class="np-i ${i === PAL.sel ? 'on' : ''}" data-i="${i}"><span>${e.label}</span>${e.keys ? `<kbd>${e.keys}</kbd>` : ''}</div>`;
+  }).join('') : '<div class="np-none">Nothing matches.</div>';
+  $('nav-pal-list').querySelector('.np-i.on')?.scrollIntoView({ block: 'nearest' });
+}
+
+export function openPalette() {
+  let m = $('nav-pal');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'nav-pal';
+    m.innerHTML = `<div class="np-box"><input id="nav-pal-q" type="text" autocomplete="off"
+        placeholder="A part, a sum, belts (4 x 120 into 480), a factory, an action…"/><div id="nav-pal-list"></div>
+      <div class="np-foot"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> go · <kbd>Esc</kbd> close · <kbd>?</kbd> every shortcut</div></div>`;
+    document.body.appendChild(m);
+    m.addEventListener('mousedown', e => { if (e.target === m) closePalette(); });
+    $('nav-pal-q').addEventListener('input', () => { PAL.sel = 0; renderPal(); });
+    $('nav-pal-q').addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        PAL.sel = Math.max(0, Math.min(PAL.items.length - 1, PAL.sel + (e.key === 'ArrowDown' ? 1 : -1)));
+        renderPal();
+      } else if (e.key === 'Enter') { e.preventDefault(); runSel(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePalette(); }
+    });
+    $('nav-pal-list').addEventListener('click', e => {
+      const i = e.target.closest('[data-i]')?.dataset.i;
+      if (i != null) { PAL.sel = +i; runSel(); }
+    });
+  }
+  m.classList.add('show');
+  $('nav-pal-q').value = '';
+  PAL.sel = 0;
+  renderPal();
+  $('nav-pal-q').focus();
+  PAL.loading = fetchScenarios().then(list => { PAL.factories = list; if (m.classList.contains('show')) renderPal(); })
+    .catch(() => {}).finally(() => { PAL.loading = null; });
+}
+function closePalette() { $('nav-pal')?.classList.remove('show'); }
+function runSel() {
+  // Enter before the factory list has come: wait for it, so a factory typed fast is found
+  if (PAL.loading) { PAL.loading.then(() => { renderPal(); runSel(); }); return; }
+  const e = PAL.items[PAL.sel];
+  if (!e) return;
+  closePalette();
+  e.run();
+}
+
+// ── Every shortcut ──────────────────────────────────────────────────────────
+
+// Each row: its keys (a combo per entry; ~text is said, not a key) and what it does
+const HELP = [
+  ['Anywhere', [[['Ctrl+K', '~or', '/'], 'Search: a part, a sum, belts (4 x 120 into 480), a factory, an action'],
+    [['Alt+←', 'Alt+→'], 'The planner and the Blackboard\'s tabs, in turn'], [['Alt+↑', 'Alt+↓'], 'Previous / next saved factory'],
+    [['Ctrl+O'], 'Your factories'], [['Ctrl+P'], 'Blackboard'], [['Esc'], 'Close what\'s on top']]],
+  ['This factory', [[['Ctrl+Z', 'Ctrl+Shift+Z'], 'Undo, redo (it saves by itself)'], [['Ctrl+M'], 'Pick nodes on the map'],
+    [['T'], 'Plan ⇄ Tree: what your resources can become'], [['1', '2', '3', '4'], 'Analysis, Alternates, Build, Issues'],
+    [['[', ']'], 'Hide / show the left or right panel']]],
+  ['Lists and maps', [[['Enter'], 'Next box (a new row after the last)'], [['~2*240+120'], 'Sums work in any amount'],
+    [['+', '−', '0'], 'Zoom in, out, the whole map'], [['Shift', '~+ drag'], 'Pick a box of nodes']]],
+];
+const keysHTML = ks => ks.map(k => (k.startsWith('~') ? `<span class="nh-say">${k.slice(1)}</span>` : `<kbd>${k}</kbd>`)).join(' ');
+
+export function openHelp() {
+  let m = $('nav-help');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'nav-help';
+    m.innerHTML = `<div class="nh-box"><div class="nh-top"><b>Shortcuts</b><button class="bsm" id="nav-help-x">Close</button></div>
+      ${HELP.map(([g, rows]) => `<div class="nh-g">${g}</div><table>${rows.map(([k, d]) =>
+        `<tr><td>${keysHTML(k)}</td><td>${d}</td></tr>`).join('')}</table>`).join('')}</div>`;
+    document.body.appendChild(m);
+    m.addEventListener('mousedown', e => { if (e.target === m) m.classList.remove('show'); });
+    $('nav-help-x').addEventListener('click', () => m.classList.remove('show'));
+  }
+  m.classList.add('show');
+}
+
+// ── Keys ────────────────────────────────────────────────────────────────────
+
+// What's on top, closed by Esc — first match wins
+function closeTop() {
+  const shown = id => $(id)?.classList.contains('show');
+  if (shown('nav-pal')) { closePalette(); return true; }
+  if (shown('nav-help')) { $('nav-help').classList.remove('show'); return true; }
+  if (document.querySelector('.far.show')) { API.closeFar(); return true; }
+  if (shown('map-modal')) { $('mp-cancel').click(); return true; }
+  if (blackboardOpen()) { closeBlackboard(); return true; }
+  return false;
+}
+
+/** api: { currentFactory(), openFactory(key), closeAnalysis(), closeWarn(),
+ *  actions: [{ label, keys, run }] } */
+export function initNav(api) {
+  API = api;
+  window.addEventListener('keydown', e => {
+    const tag = document.activeElement?.tagName;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
+    const mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'Escape') {
+      // inputs keep their own Esc — but a number box in a window just closes it
+      if (typing && !document.activeElement.closest('#nav-pal') && !(tag === 'INPUT' && document.activeElement.type === 'number' && document.activeElement.closest('.far'))) return;
+      if (closeTop()) e.preventDefault();
+      return;
+    }
+    if ((mod && (e.key === 'k' || e.key === 'K')) || (!typing && !mod && !e.altKey && e.key === '/')) {
+      e.preventDefault(); openPalette(); return;
+    }
+    if (!typing && !mod && !e.altKey && e.key === '?') { e.preventDefault(); openHelp(); return; }
+    if (e.altKey && !mod) {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); goSystem(current() + (e.key === 'ArrowRight' ? 1 : -1)); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); stepFactory(e.key === 'ArrowDown' ? 1 : -1); return; }
+      const n = /^Digit([1-9])$/.exec(e.code);
+      if (n && +n[1] <= SYSTEMS.length) { e.preventDefault(); goSystem(+n[1] - 1); return; }
+    }
+    if (mod && !e.altKey && (e.key === 'PageDown' || e.key === 'PageUp')) {
+      e.preventDefault(); goSystem(current() + (e.key === 'PageDown' ? 1 : -1)); return;
+    }
+    // Picking nodes: Enter uses them
+    if (e.key === 'Enter' && !typing && $('map-modal')?.classList.contains('show')) { e.preventDefault(); $('mp-apply').click(); }
+  }, true);
+  // The wheel over the top bar or the Blackboard's tabs moves between systems
+  wheelSteps(document.querySelector('header'), d => goSystem(current() + d));
+  wheelSteps($('bb-tabs'), d => goSystem(current() + d));
+}
+
+
+// ══════════════════════════════════════════════════════════
+// THE DOCK
+// ══════════════════════════════════════════════════════════…
+/** The dock — the right panel: reviewing and improving the factory on screen,
+ *  next to its graph, without covering it.
+ */
+const TABS = ['analysis', 'alts', 'build', 'issues'];
+let TAB = 'analysis';
+const navListeners = [];
+
+/** onShow(tab): called whenever a tab is shown (to draw what it needs). */
+export function onDockTab(fn) { navListeners.push(fn); }
+export const dockOpen = () => $('app').classList.contains('dk-open');
+export const dockTab = () => (dockOpen() ? TAB : null);
+
+export function openDock(tab = TAB) {
+  TAB = tab;
+  const wasOpen = dockOpen();
+  $('app').classList.add('dk-open');
+  TABS.forEach(t => { $('dk-' + t).style.display = t === tab ? '' : 'none'; });
+  document.querySelectorAll('#dk-rail [data-dk]').forEach(b => b.classList.toggle('act', b.dataset.dk === tab));
+  const pane = $('dk-' + tab);
+  $('dk-title').textContent = pane.dataset.title;
+  $('dk-sub').textContent = pane.dataset.sub || '';
+  try { localStorage.setItem('dock', tab); } catch { /* private window */ }
+  navListeners.forEach(fn => fn(tab));
+  if (!wasOpen) window.dispatchEvent(new Event('resize'));   // the graph gives up the room
+}
+
+export function closeDock() {
+  if (!dockOpen()) return;
+  $('app').classList.remove('dk-open');
+  document.querySelectorAll('#dk-rail [data-dk]').forEach(b => b.classList.remove('act'));
+  try { localStorage.setItem('dock', ''); } catch { /* private window */ }
+  window.dispatchEvent(new Event('resize'));
+}
+
+/** A tab's rail button: open it, or close the panel if it's the one showing. */
+export function toggleDock(tab) { dockTab() === tab ? closeDock() : openDock(tab); }
+
+/** A count on a tab's rail button (empty hides it); kind: ok, warn, bad. */
+export function setBadge(id, text, kind = '') {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text ?? '';
+  el.className = 'dk-badge' + (kind ? ' ' + kind : '');
+}
+
+export function initDock() {
+  document.querySelectorAll('#dk-rail [data-dk]').forEach(b => b.addEventListener('click', () => toggleDock(b.dataset.dk)));
+  $('dk-close').addEventListener('click', closeDock);
+  // the wheel over the rail steps through the tabs
+  let acc = 0, last = 0;
+  $('dk-rail').addEventListener('wheel', e => {
+    e.preventDefault();
+    acc += e.deltaY;
+    const now = performance.now();
+    if (Math.abs(acc) < 40 || now - last < 180) return;
+    last = now;
+    const i = TABS.indexOf(dockTab() || TAB);
+    openDock(TABS[(i + (acc > 0 ? 1 : -1) + TABS.length) % TABS.length]);
+    acc = 0;
+  }, { passive: false });
+  let saved = null;
+  try { saved = localStorage.getItem('dock'); } catch { /* private window */ }
+  if (saved && TABS.includes(saved)) openDock(saved);   // as you left it
 }

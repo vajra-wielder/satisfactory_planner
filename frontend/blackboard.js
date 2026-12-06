@@ -16,7 +16,7 @@
  * (Splitting belts inside a factory is the find box's: "480 into 3 x 160".)
  */
 import { itemName, RECIPES, fetchFactoryOutputs, setStored, loadMap, mapNode, PURITY, MAX_SHARDS, MAPD } from './state.js';
-import { BB_TABS } from './nav.js';
+import { BB_TABS } from './ui.js';
 import { onChain, chainHTML, openSites } from './ui.js';
 import { bandStripes, bandScale, itemColor as colorOf } from './geometry.js';
 import { uploadSave, changesHTML, wireChanges } from './unlocks.js';
@@ -38,13 +38,12 @@ const MODES = { train: 'Train', truck: 'Truck', tractor: 'Tractor', drone: 'Dron
 const LOAD_UNIT = { train: 'freight cars', truck: 'trucks', tractor: 'tractors', drone: 'drones' };
 // What a planned route takes: the vehicles (or cars) its heavier way keeps
 // busy, the stations at each end, and for drones the batteries — an estimate
-// (24,000 MJ a trip plus 12 MJ a metre between the ports, 6,000 MJ a battery);
-// the port's own readout is exact
+// (24,000 MJ a trip plus 12 MJ a metre between the ports, 6,000 MJ a battery)…
 const ceil = v => Math.ceil(v - 1e-6);
 
 // A path: stops one vehicle runs in order — out and back along a line
 // (A→B→C→B→A), or round a loop (A→B→C→D→A); any stop loads for any other
-// (network.py's legs and _hops, the same here)
+// (network.py's legs and _hops, the same here)…
 const stopsOf = rt => rt.stops || [rt.a, rt.b];
 const looped = rt => !!rt.loop && stopsOf(rt).length > 2;
 function legsOf(rt) {
@@ -205,7 +204,7 @@ function save() {
 
 // ══════════════════════════════════════════════════════════
 // BETWEEN FACTORIES
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 const factory = key => DATA?.factories.find(f => f.key === key);
 
@@ -326,7 +325,7 @@ function startRoute(e, from) {
 
 // What a path carries: the network plan's items when it has one, else what
 // its stops import from each other ("From factories") — on the first path
-// that has both
+// that has both…
 function routeFlows(rt, i) {
   const plan = NET?.routes?.[i];
   if (plan) return plan.items.map(x => ({ from: x.from, to: x.to, item: x.item, rate: x.rate }));
@@ -449,9 +448,7 @@ function drawRoutes() {
 }
 
 // Join what's on no path: with no paths yet, every factory to its nearest (all
-// of them, four or fewer); else each factory on none to its nearest. By train,
-// the round trip guessed from the distance — about 2 km a minute, and a minute
-// at the stations. Returns how many factories it joined.
+// of them, four or fewer); else each factory on none to its nearest.
 function autoJoin() {
   const fs = DATA?.factories || [];
   const d = (a, b) => (a.at && b.at ? Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) : null);
@@ -542,7 +539,7 @@ function minedLine() {
 
 // ── Plan: the one panel ──
 // What to change, ranked (Compare trades), and the network plan underneath —
-// each with Apply, and Undo after
+// each with Apply, and Undo after…
 let JOINED = 0;
 function renderPlan() {
   const panel = $('bb-net');
@@ -561,7 +558,7 @@ function renderPlan() {
 
 // ══════════════════════════════════════════════════════════
 // ITEMS — every item across the factories: made, taken, stored, free
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 function renderItems() {
   if (!DATA) return;
@@ -626,13 +623,13 @@ function renderItems() {
 
 // ══════════════════════════════════════════════════════════
 // POWER — what each factory draws and makes, and the grid
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 const GEO_MW = { impure: 100, normal: 200, pure: 400 };
 
 // The grid, at the top of the map's side panel: what's made and used, spare
 // or short (and with every geyser at its low), each factory's net — hover a
-// factory for its machines, extractors, generators and cap
+// factory for its machines, extractors, generators and cap…
 function renderPower(el) {
   if (!DATA || !el) return;
   let made = 0, used = 0, geoFactories = 0;
@@ -662,7 +659,7 @@ function renderPower(el) {
 
 // ══════════════════════════════════════════════════════════
 // MAP — every factory's nodes, what your save mines, what's free
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 function renderMapTab() {
   const el = $('bb-map');
@@ -686,7 +683,7 @@ function renderMapTab() {
 
 // The network for the map: factories where their nodes are, and each path —
 // its stretches, what rides each (the network plan's, else what the
-// factories' imports declare) and the vehicles it keeps busy
+// factories' imports declare) and the vehicles it keeps busy…
 const ICON = { train: '🚆', truck: '🚚', tractor: '🚜', drone: '🛸' };
 function mapNetwork() {
   if (!DATA) return null;
@@ -761,12 +758,7 @@ function undoApply() {
 
 // ══════════════════════════════════════════════════════════
 // COMPARING TRADES
-// ══════════════════════════════════════════════════════════
-// "Bring Quickwire in, or send the Plastic over?" — each thing one factory on a
-// route could send another, tried on its own on top of what they already send
-// (network.compare_trades): how much more of each goal (none goes down for it),
-// what it frees with the goals held, and the vehicles it keeps busy. All of
-// them together is the network plan. Free nodes nearby can count as more to mine.
+// ══════════════════════════════════════════════════════════…
 let TRADES = null;
 function tradesBody() {
   const d = TRADES;
@@ -828,32 +820,15 @@ function wireTrades(panel) {
 
 // ══════════════════════════════════════════════════════════
 // THE WORLD MAP
-// ══════════════════════════════════════════════════════════
-/**
- * The 1.0 world map: every resource node, resource-well
- * satellite and geyser (data/game.json), drawn by position; bigger and
- * brighter is purer.
- *
- * Two uses of one map:
- *   openMapPicker  pick the nodes a factory mines. Click a node, or drag a box
- *                  round a region (Shift+drag takes them out); pan with the
- *                  right button, Space+drag or the arrows; scroll to zoom. Nodes another factory
- *                  mines are crossed out. Geysers take geothermal generators.
- *                  Water extractors go anywhere there's water: drop pins.
- *                  The list on the right sets each extractor's shards.
- *   mountMapView   the Blackboard's map: whose node is whose, what your save
- *                  already mines, and what's still free.
- * Leftover (a green ring) and In your save (yellow) are views of their own:
- * every node a factory leaves some of unused, and every node your save mines
- * that no factory has — those the picker can add at once.
- * Load a save to mark the nodes your game already mines (yellow rings), and
- * your own map picture to draw them on (it's lined up with the in-game map's
- * edges; nudge it if it's off).
+// ══════════════════════════════════════════════════════════…
+/** The 1.0 world map: every resource node, resource-well
+ *  satellite and geyser (data/game.json), drawn by position; bigger and
+ *  brighter is purer.
  */
 
 // The full picture takes seconds to decode, so once it's here the browser cuts
 // it into the tiles the map shows from then on (server.py, _map_tiles): decoded
-// once, each tile cropped and scaled off the main thread, kept by the server
+// once, each tile cropped and scaled off the main thread, kept by the server…
 let TILES_FOR = null;          // the picture being cut (a new one is cut afresh)
 // (in a worker: nothing of it runs on the page's own thread)
 const TILE_WORKER = `onmessage = async ({ data: { src, origin } }) => {
@@ -927,13 +902,11 @@ function waitForPicture(tries = 0) {
 
 // ══════════════════════════════════════════════════════════
 // One map in a container
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 // ── The ground, for the network's paths ─────────────────────────────────────
 // Read from the map picture's whole-map tile, a cell per 1/GN of it: the game's
 // map is shaded by height (lighter is higher), water is blue, off the map black.
-// A truck keeps to gentle ground round hills and water; a train runs straight,
-// turning only for a cliff or the map's edge (bridges are fine); a drone flies.
 const GN = 256;
 let GROUND = null;
 function ground() {
@@ -1068,7 +1041,7 @@ function makeMap(el, M) {
 
   // What's on the map: the resources picked above — or, in a view of its own,
   // every node some factory leaves unused, or every node your save mines that
-  // no factory has yet (to rebuild those factories on)
+  // no factory has yet (to rebuild those factories on)…
   const spareIds = () => new Set((M.spare || []).filter(sp => sp.left > 0.05).flatMap(sp => sp.ids));
   const inSave = n => MAPD.save.has(n.id) && !M.taken?.[n.id] && !M.owner?.[n.id];
   M.shows = (n, spare = spareIds()) => M.only === 'spare' ? spare.has(n.id) : M.only === 'save' ? inSave(n) : M.filter.has(n.r);
@@ -1291,9 +1264,7 @@ function makeMap(el, M) {
     e.preventDefault();
   }, on);
   // Picking nodes: drag a box and everything shown inside it is picked (Shift:
-  // taken out instead); a click picks one. The map pans with the right or
-  // middle button, Space + drag, the arrows — or, where nothing is picked
-  // (the Blackboard's map), any drag.
+  // taken out instead); a click picks one.
   let space = false;
   window.addEventListener('keydown', e => { if (e.code === 'Space' && el.isConnected && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) space = true; });
   window.addEventListener('keyup', e => { if (e.code === 'Space') space = false; });
@@ -1405,8 +1376,7 @@ function makeMap(el, M) {
 
 // Filter chips for a map: the resources, All — and two views across every
 // resource: Leftover (what factories' nodes give that their plans don't use)
-// and In your save (mined in the game, in no factory yet). In the picker, the
-// save's view can add what's on screen at once.
+// and In your save (mined in the game, in no factory yet).
 function chips(el, M, redraw, kinds = Object.keys(COLORS)) {
   const draw = () => {
     const nSpare = new Set((M.spare || []).filter(sp => sp.left > 0.05).flatMap(sp => sp.ids)).size;
@@ -1507,7 +1477,7 @@ function tools(el, redraw) {
 
 // ══════════════════════════════════════════════════════════
 // PICKER — the nodes one factory mines
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 // A save read anywhere (Unlocks too) marks its nodes on the maps
 
@@ -1695,7 +1665,7 @@ function renderList() {
 
 // ══════════════════════════════════════════════════════════
 // VIEW — the Blackboard's map of every factory's nodes
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════…
 
 /** el: the container. owners: {node id: factory key}; factories: [{key, name}];
  *  pins: [{x, y, count, factory}]; grid: geyser ids with the grid's geothermal
