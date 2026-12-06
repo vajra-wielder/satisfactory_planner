@@ -224,3 +224,15 @@ test('what can\'t leave backs up into the output slots: a stack each, then the m
   const half = simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 60 }, { to: -1, item: 'ingot', from: 0, share: 1, cap: 30 }], { max: 1200, settle: 500 });
   assert.equal(half.t, Infinity);
 });
+
+test('fluids fill their slots too: a pipe manifold shares evenly, a slot (50 m³) each', () => {
+  // 4 refineries take 30 m³/min of crude each; 150/min comes in (30 spare): they share it, fill alike
+  const ref = { n: 4, ins: [{ item: 'crude', per: 30, hold: 50, fluid: true }], outs: { rubber: 20 }, outHold: { rubber: 200 } };
+  const feeds = [{ to: 0, item: 'crude', from: -1, rate: 150 }, { to: -1, item: 'rubber', from: 0, share: 1 }];
+  const r = simulateFactory([ref], feeds);
+  assert.equal(r.t, 0, 'enough for all from the start: each gets its share at once');
+  // exactly enough: all run from the start, nothing banks — still 100%
+  assert.equal(simulateFactory([ref], [{ ...feeds[0], rate: 120 }, feeds[1]]).t, 0);
+  // short: never
+  assert.equal(simulateFactory([ref], [{ ...feeds[0], rate: 100 }, feeds[1]], { max: 300 }).t, Infinity);
+});

@@ -1532,6 +1532,15 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       assert.match(parts, /Splitters\s*(1\/)?\d+\s*\(save\)/, parts);
       await page.locator('#fl-insp [data-done="Foundation"]').check(); await sleep(300);
       assert.match(await page.locator('#fl-insp').innerText(), /Still to get/);
+      // on many small floors: the floor size that holds it on a few
+      if (await page.locator('#fl-tabs button').count() > 3) assert.match(await page.locator('#fl-roomy').innerText(), /\d+ × \d+ holds it on [1-3]/);
+      // a build guide: floor by floor, in order, every step to tick
+      const [guide] = await Promise.all([page.context().waitForEvent('page'), page.click('#fl-guide')]);
+      await guide.waitForLoadState();
+      const gt = await guide.locator('body').innerText();
+      assert.match(gt, /build guide[\s\S]*Floor 1[\s\S]*1\. Foundations[\s\S]*2\. Machines[\s\S]*Belts and pipes/, gt.slice(0, 500));
+      assert.ok(await guide.locator('svg .fl-b').count() > 0, 'each floor drawn');
+      await guide.close();
       // saved with the factory, by itself
       await page.click('#fl-x'); await sleep(2500);
       const fl = (await api('/api/scenarios/plates')).floor_layout;

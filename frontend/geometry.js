@@ -529,9 +529,11 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
 export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle = 15 } = {}) {
   const B = blocks.map(b => {
     const ins = b.ins.map(x => {
-      if (x.fluid) return { ...x };
+      // a pipe manifold shares evenly among the machines that can still take (a slot each, `hold` m³);
+      // a belt one, from the front, through its split
       const needs = Array(b.n).fill(x.per), sizes = x.sizes || [b.n];
-      const tree = sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs), leaves = [];
+      const tree = x.fluid ? (b.n > 1 ? { s: needs.map(m => ({ m })) } : { m: x.per })
+        : sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs), leaves = [];
       const walk = nd => { if (nd.m != null) { nd._b = 0; nd._in = 0; leaves.push(nd); } else nd.s.forEach(walk); };
       walk(tree);
       return { ...x, tree, leaves };
@@ -558,16 +560,9 @@ export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle 
       const run = new Float64Array(b.n).fill(1);
       b.ins.forEach(x => {
         const fs = into[bi][x.item] || [], got = fs.reduce((a, f) => a + arrive[F.indexOf(f)], 0);
-        let took;
-        if (x.fluid) {
-          took = Math.min(got, x.per * b.n / 60 * dt);
-          const r = took / (x.per * b.n / 60 * dt || 1);
-          for (let i = 0; i < b.n; i++) run[i] = Math.min(run[i], r);
-        } else {
-          x.leaves.forEach(l => { l._in = 0; });
-          took = pour(x.tree, got / dt, x.hold, dt) * dt;
-          x.leaves.forEach((l, i) => { run[i] = Math.min(run[i], (l._b + l._in * dt) / (l.m / 60 * dt)); });
-        }
+        x.leaves.forEach(l => { l._in = 0; });
+        const took = pour(x.tree, got / dt, x.hold, dt) * dt;
+        x.leaves.forEach((l, i) => { run[i] = Math.min(run[i], (l._b + l._in * dt) / (l.m / 60 * dt)); });
         const back = got - took;
         if (back > 1e-9) fs.forEach(f => { const a = arrive[F.indexOf(f)]; if (f.from >= 0 && a > 0) B[f.from].ob[x.item] += back * a / got; });
       });
@@ -578,7 +573,7 @@ export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle 
       });
       let short = false;
       for (let i = 0; i < b.n; i++) { run[i] = Math.max(0, Math.min(1, run[i])); if (run[i] < 1 - 1e-6) short = true; }
-      b.ins.forEach(x => { if (!x.fluid) x.leaves.forEach((l, i) => { l._b = Math.min(x.hold, l._b + l._in * dt - run[i] * l.m / 60 * dt); }); });
+      b.ins.forEach(x => x.leaves.forEach((l, i) => { l._b = Math.min(x.hold, l._b + l._in * dt - run[i] * l.m / 60 * dt); }));
       const tot = run.reduce((a, r) => a + r, 0);
       Object.entries(b.outs).forEach(([it, per]) => { b.ob[it] += per * tot / 60 * dt; });
       if (short) b.last = t + dt;

@@ -244,9 +244,12 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   many machines it holds and how many to a row, or remove it (Delete). Click
   a floor (or its tab) to set its size. Auto-lay the rest places what isn't
   placed; Tidy lays everything out again — blocks too deep for a floor split
-  across floors, packed in shelves with room for belts, in a few orders and
-  each flipped end for end where it routes better — and keeps the layout
-  with the least belt, crossings, lifts and floors (undo puts it back)
+  across floors, packed in shelves with room for belts, in a few orders,
+  lengthwise and turned sideways, each flipped end for end where it routes
+  better — and keeps the layout with the least belt, crossings, lifts and
+  floors (undo puts it back). On more than three floors it names the
+  smallest square floor that holds it on three or fewer, one click to use it.
+  While you drag a block, its belts wait until you drop it
 - Manifolds that fill in your time: every machine takes a full stack of an
   input before it passes any on, so a manifold fills from the front and the
   last machine waits. Set Fill within (seconds) and the whole factory is
@@ -262,8 +265,10 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   share. A block fed by one that comes up late is split finer to keep pace;
   when the time is down the belts, the slowest ways go onto your fastest belt
   until it's in time.
-  The balancer takes real room at the block's input end, drawn with an
-  overhead belt to each group's start. Click a block for its split, when it
+  The split is laid out as a tree along the lane: the first splitter (and a
+  loop's merger) at the lane's start, each further one at the start of the
+  groups it serves, short belts overhead between them — far less belt than a
+  belt from one balancer to every group. Click a block for its split, when it
   reaches 100%, its power, and its outputs (the collector's belt,
   how mergers share it, a byproduct nothing here takes). Up top: from empty,
   how long until every machine anywhere runs at 100%
@@ -275,7 +280,9 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   make them (shared by how many machines each holds), else from IN at the
   ground floor's edge; leftovers go to OUT. Belts carrying the same item share
   a run where they go the same way, with a merger (pink) where they join and
-  a splitter where they part; a red mark where two items' belts cross. To
+  a splitter where they part. Each way that crosses another is laid again
+  round the rest, kept if it crosses less; a crossing left is an overpass —
+  the smaller belt up 4 m and down again, its lifts in the parts list. To
   another floor a belt rises in a lift at a spot free on every floor it
   passes; lifts of one item from one spot are one riser tapped at each floor
 - Docks: each item that comes in, and each that goes out, has its own dock on
@@ -283,7 +290,13 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   edges on the floors that do) — on the floor nearest what takes or makes it,
   at the edge nearest them: where a train or truck station, or the belt from
   one, meets the factory
-- Pipes and power: a pipe going up gets a pump for each head lift it climbs
+- Build guide: floor by floor from the ground up, each floor's drawing and
+  its steps in order — foundations, machines, the splits and manifolds,
+  belts and pipes (with junctions and overpasses), lifts and pumps up from
+  it, docks — each with a box to tick, and what the floor takes besides the
+  machines. Opens in its own window, to print or keep beside the game
+- Pipes and power: in the start-up, a fluid fills each machine's slot (50 m³)
+  from a pipe manifold that shares evenly. A pipe going up gets a pump for each head lift it climbs
   (Mk.1 20 m, Mk.2 50 m), one riser's worth; a block with a fluid input is
   told to start from a Fluid Buffer. Each block has its megawatts; up top,
   the whole layout's, pumps included
