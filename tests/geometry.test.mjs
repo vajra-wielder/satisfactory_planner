@@ -183,15 +183,15 @@ test('the planner splits by itself to fill within any limit — a balancer when 
 
 test('a split that would need a faster belt for its loop gives way to one that does not', () => {
   const ins = [{ per: 4, hold: 50 }], n = 30;
-  const t5 = simulateFill(groupTree(Array(n).fill(4), groupSizes(n, 5)).node, 120, { hold: 50, dt: 1 }).t;
-  const plain = planGroups(n, ins, t5 + 1, 1, { dt: 1 });
+  const t5 = simulateFill(groupTree(Array(n).fill(4), groupSizes(n, 5)).node, 120, { hold: 50 }).t;
+  const plain = planGroups(n, ins, t5 + 1, 1);
   assert.equal(plain.k, 5);                         // fewest groups: 5 of 6, one output looped back
   const score = (k, bal) => (bal.loop ? 1000 : 0) + bal.splitters + bal.mergers + k / 2;
-  const cheap = planGroups(n, ins, t5 + 1, 1, { dt: 1, score });
+  const cheap = planGroups(n, ins, t5 + 1, 1, { score });
   assert.ok(cheap.t <= t5 + 1 && cheap.bal.loop === 0, JSON.stringify(cheap));
   assert.equal(cheap.k, 6);                         // 6 of 5: 1→2 then 1→3, exact, nothing looped
   // uneven groups on exact shares are no good: the small ones bank, the big ones starve
-  assert.ok(simulateFill(groupTree(Array(10).fill(12), [2, 2, 2, 2, 1, 1]).node, 120, { hold: 200, dt: 1 }).t > 600);
+  assert.ok(simulateFill(groupTree(Array(10).fill(12), [2, 2, 2, 2, 1, 1]).node, 120, { hold: 200 }).t > 600);
 });
 
 test('a factory comes up stage by stage: a block waits for the one upstream, and for the belt', () => {
@@ -200,7 +200,7 @@ test('a factory comes up stage by stage: a block waits for the one upstream, and
   const rods = { n: 8, ins: [{ item: 'ingot', per: 15, hold: 100 }], outs: { rod: 15 }, outHold: { rod: 200 } };
   const feeds = [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: 1, item: 'ingot', from: 0, share: 1 }, { to: -1, item: 'rod', from: 1, share: 1 }];
   const r = simulateFactory([smelt, rods], feeds);
-  const alone = simulateFill(manifoldTree(Array(4).fill(30)), 120, { hold: 100, dt: 1 }).t;
+  const alone = simulateFill(manifoldTree(Array(4).fill(30)), 120, { hold: 100 }).t;
   assert.ok(Number.isFinite(r.t) && r.done[0] <= r.t && r.done[1] === r.t, JSON.stringify(r));
   assert.ok(Math.abs(r.done[0] - alone) <= 2, `the first block alone: ${r.done[0]} ≈ ${alone}`);
   assert.ok(r.done[1] > r.done[0], 'the rods wait for the ingots');
@@ -218,10 +218,10 @@ test('a factory comes up stage by stage: a block waits for the one upstream, and
 test('what can\'t leave backs up into the output slots: a stack each, then the machines stop', () => {
   // ingots go nowhere: each smelter fills its output slot (100) at 30/min — 200 s — and stops
   const smelt = { n: 2, ins: [{ item: 'ore', per: 30, hold: 100, sizes: [1, 1] }], outs: { ingot: 30 }, outHold: { ingot: 100 } };
-  const r = simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 60 }], { max: 600, settle: 300 });
+  const r = simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 60 }], { max: 600 });
   assert.equal(r.t, Infinity, 'never all at 100%: it stops');
   // a belt that takes only half: the slots fill (2 × 100 at 30/min spare → 400 s), then they run at half
-  const half = simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 60 }, { to: -1, item: 'ingot', from: 0, share: 1, cap: 30 }], { max: 1200, settle: 500 });
+  const half = simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 60 }, { to: -1, item: 'ingot', from: 0, share: 1, cap: 30 }], { max: 1200 });
   assert.equal(half.t, Infinity);
 });
 
@@ -246,14 +246,14 @@ test('each machine at its own clock: what it takes and makes, and the slow one l
   assert.ok(Number.isFinite(r.t), JSON.stringify(r));
   // a manifold: the slow one first fills sooner — it banks its stack quickly and lets the rest through
   const needs = w.map(v => 25.5 * v);
-  const last = simulateFill(manifoldTree(needs), ore, { hold: 100, dt: 1 }).t;
-  const first = simulateFill(manifoldTree([...needs].reverse()), ore, { hold: 100, dt: 1 }).t;
+  const last = simulateFill(manifoldTree(needs), ore, { hold: 100 }).t;
+  const first = simulateFill(manifoldTree([...needs].reverse()), ore, { hold: 100 }).t;
   assert.ok(first < last, `slow one first ${first} s < last ${last} s`);
   // equal shares can't be exact on unequal machines: a split per machine takes minutes, not none —
   // so a line that can, runs its machines at one even clock
-  const p = planGroups(4, [{ per: 25.5, hold: 100, needs }], 60, 1, { dt: 1 });
+  const p = planGroups(4, [{ per: 25.5, hold: 100, needs }], 60, 1);
   assert.ok(!(p.t <= 60), JSON.stringify(p));
-  assert.equal(planGroups(4, [{ per: 25.5, hold: 100 }], 0, 1, { dt: 1 }).t, 0, 'even: exact at once');
+  assert.equal(planGroups(4, [{ per: 25.5, hold: 100 }], 0, 1).t, 0, 'even: exact at once');
 });
 
 test('a big factory simulates quickly: 600 machines, hours of start-up, in well under a second or two', () => {

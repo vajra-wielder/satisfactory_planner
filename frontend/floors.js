@@ -196,7 +196,7 @@ function autoCols(f, n, bw = 0, across = null) {
 // One input lane of a block: each machine's need, the belt's rate, how long it
 // takes to reach 100% as the block is split, and as one manifold…
 const MEMO = new Map();
-const SIM = hold => ({ hold, dt: 1, max: 4 * 3600 });   // long manifolds take an hour or more
+const SIM = hold => ({ hold, max: 4 * 3600 });   // long manifolds take an hour or more
 const memo = (key, fn) => {
   if (MEMO.has(key)) return MEMO.get(key);
   if (MEMO.size > 600) MEMO.clear();
@@ -220,7 +220,7 @@ export function split(b, lim = factory().budget.get(b) ?? (layout().fill_limit >
     return a + (loop.cap > base.cap + 1e-9 || loop.n > base.n ? 1000 : 0) + bal.splitters + bal.mergers;
   }, 0) + k / 2;
   const key = ['split', b.line, n, lim ?? '-', min, PROGRESS.belt, clockSig(b), ...solids.map(x => `${x.per}:${x.hold}`)].join('|');
-  return memo(key, () => solids.length ? planGroups(n, solids, lim, min, { dt: 1, max: 4 * 3600, score })
+  return memo(key, () => solids.length ? planGroups(n, solids, lim, min, { max: 4 * 3600, score })
     : { k: Math.min(n, min), sizes: groupSizes(n, min), t: 0, now: 0, bal: min > 1 ? balancer(min) : null });
 }
 export function manifold(b, item) {
@@ -405,7 +405,7 @@ function factory() {
   const budget = new Map(bs.map(b => [b, lim]));
   let res = null;
   for (let it = 0; it < 10; it++) {
-    res = simulateFactory(bs.map(b => spec(b, budget.get(b))), feeds, { dt: 1, max: lim == null ? 4 * 3600 : lim + 17 });
+    res = simulateFactory(bs.map(b => spec(b, budget.get(b))), feeds, { max: lim == null ? 4 * 3600 : lim + 1 });
     if (lim == null || res.t <= lim) break;
     let moved = false;
     bs.forEach((b, i) => {
@@ -433,10 +433,10 @@ function factory() {
         fast.add(i);
       });
       done += k;
-      res = simulateFactory(specs(), feeds, { dt: 1, max: lim + 17 });
+      res = simulateFactory(specs(), feeds, { max: lim + 1 });
     }
   }
-  if (!isFinite(res.t)) res = simulateFactory(specs(), feeds, { dt: 1, max: 4 * 3600 });
+  if (!isFinite(res.t)) res = simulateFactory(specs(), feeds, { max: 4 * 3600 });
   const out = { t: res.t, done: new Map(bs.map((b, i) => [b, res.done[i]])), budget, fastest: lim != null && res.t > lim,
                 fast: new Set([...fast].map(i => legKey(ls[i]))) };
   if (per.size > 50) per.clear();

@@ -263,7 +263,9 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 - Manifolds that fill in your time: every machine takes a full stack of an
   input before it passes any on, so a manifold fills from the front and the
   last machine waits. Set Fill within (seconds) and the whole factory is
-  simulated from empty, stage by stage — each block fills only as fast as the
+  solved exactly from empty, event to event (rates are constant between a slot
+  filling or emptying and items reaching a belt's end, so each stretch is a
+  line, not a step), stage by stage — each block fills only as fast as the
   blocks feeding it come up, and only once their items have come down the
   belt (its routed length over that belt's speed); what a block can't pass on
   backs up into its machines' output slots, a stack each, and a machine whose
