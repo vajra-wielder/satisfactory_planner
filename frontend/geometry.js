@@ -392,18 +392,31 @@ export function groupTree(needs, sizes) {
  *  among the outputs that can still take; a machine takes up to its need plus
  *  what fills its slot to `hold`. Sets each machine's _in; → what was taken. */
 function pour(n, f, hold, dt) {
-  const cap = x => (x.m != null ? x.m / 60 + (hold - x._b) / dt : x.s.reduce((a, k) => a + cap(k), 0));
-  if (n.m != null) { const t = Math.min(f, cap(n)); n._in = t; return t; }
-  let left = f, open = [...n.s], taken = 0;
-  const caps = new Map(open.map(k => [k, cap(k)]));
-  for (;;) {                       // even shares; one that can't take its share takes what it can, the rest share the remainder
-    const share = left / open.length, small = open.filter(k => caps.get(k) < share - 1e-12);
+  capAll(n, hold, dt);               // what each part can take this step, once — not again at every splitter
+  return share(n, f);
+}
+function capAll(x, hold, dt) {
+  if (x.m != null) return (x._cap = x.m / 60 + (hold - x._b) / dt);
+  let c = 0;
+  for (const k of x.s) c += capAll(k, hold, dt);
+  return (x._cap = c);
+}
+function share(n, f) {
+  if (n.m != null) { const t = Math.min(f, n._cap); n._in = t; return t; }
+  if (f >= n._cap - 1e-12) {         // all it can take: each part takes all it can
+    let t = 0;
+    for (const k of n.s) t += share(k, k._cap);
+    return t;
+  }
+  let left = f, open = n.s, taken = 0;
+  for (;;) {                         // even shares; one that can't take its share takes what it can, the rest share the remainder
+    const per = left / open.length, small = open.filter(k => k._cap < per - 1e-12);
     if (!small.length) break;
-    small.forEach(k => { const t = pour(k, caps.get(k), hold, dt); taken += t; left -= t; });
-    open = open.filter(k => !small.includes(k));
+    for (const k of small) { const t = share(k, k._cap); taken += t; left -= t; }
+    open = open.filter(k => k._cap >= per - 1e-12);
     if (!open.length) return taken;
   }
-  open.forEach(k => { taken += pour(k, left / open.length, hold, dt); });
+  for (const k of open) taken += share(k, left / open.length);
   return taken;
 }
 
@@ -495,51 +508,58 @@ export function simulateFactory(blocks, feeds, { dt = 1, max = 4 * 3600, settle 
     const ob = Object.fromEntries(Object.keys(b.outs).map(it => [it, 0]));
     return { ...b, ins, ob, last: 0, w: b.w || Array(b.n).fill(1) };
   });
-  // each way down a belt: what's on it, arriving after its delay
-  const F = feeds.map(f => ({ ...f, steps: Math.max(0, Math.round((f.delay || 0) / dt)), ring: [], cap: f.cap ?? Infinity }));
+  // each way down a belt: what's on it, arriving after its delay (in seconds)
+  const F = feeds.map((f, i) => ({ ...f, i, q: [], cap: f.cap ?? Infinity, sent: 0 }));
   const into = B.map(() => ({})), outOf = B.map(() => ({}));
   F.forEach(f => {
     if (f.to >= 0) (into[f.to][f.item] = into[f.to][f.item] || []).push(f);
     if (f.from >= 0) (outOf[f.from][f.item] = outOf[f.from][f.item] || []).push(f);
   });
+  B.forEach((b, bi) => { b.ws = b.w.reduce((a, v) => a + v, 0); b.ins.forEach(x => { x.fs = into[bi][x.item] || []; }); b.outF = Object.keys(b.outs).map(it => [it, outOf[bi][it] || []]); });
+  // a step of a second at first, longer as it goes: a fill that takes hours needn't be watched each second
+  const stepAt = t => (t < 600 ? dt : t < 3600 ? 4 * dt : 15 * dt);
+  const arrive = new Float64Array(F.length);
   let t = 0;
   while (t < max) {
+    const h = stepAt(t);
     // 1. what reaches each block now
-    const arrive = F.map(f => {
-      f.ring.push(f.from < 0 ? f.rate / 60 * dt : f.sent || 0);
-      return f.ring.length > f.steps ? f.ring.shift() : 0;
-    });
-    B.forEach((b, bi) => {
+    for (const f of F) {
+      if (f.from < 0) f.q.push([t + (f.delay || 0), f.rate / 60 * h]); else if (f.sent > 0) f.q.push([t + (f.delay || 0), f.sent]);
+      let a = 0;
+      while (f.q.length && f.q[0][0] <= t + 1e-9) a += f.q.shift()[1];
+      arrive[f.i] = a;
+    }
+    for (const b of B) {
       // 2. into the machines' slots, as far as they take; the rest backs up where it came from
       const run = new Float64Array(b.n).fill(1);
-      b.ins.forEach(x => {
-        const fs = into[bi][x.item] || [], got = fs.reduce((a, f) => a + arrive[F.indexOf(f)], 0);
-        x.leaves.forEach(l => { l._in = 0; });
-        const took = pour(x.tree, got / dt, x.hold, dt) * dt;
-        x.leaves.forEach((l, i) => { run[i] = Math.min(run[i], (l._b + l._in * dt) / (l.m / 60 * dt)); });
+      for (const x of b.ins) {
+        let got = 0;
+        for (const f of x.fs) got += arrive[f.i];
+        for (const l of x.leaves) l._in = 0;
+        const took = pour(x.tree, got / h, x.hold, h) * h;
+        x.leaves.forEach((l, i) => { run[i] = Math.min(run[i], (l._b + l._in * h) / (l.m / 60 * h)); });
         const back = got - took;
-        if (back > 1e-9) fs.forEach(f => { const a = arrive[F.indexOf(f)]; if (f.from >= 0 && a > 0) B[f.from].ob[x.item] += back * a / got; });
-      });
+        if (back > 1e-9) for (const f of x.fs) { const a = arrive[f.i]; if (f.from >= 0 && a > 0) B[f.from].ob[x.item] += back * a / got; }
+      }
       // 3. as far as the output slots have room
-      Object.entries(b.outs).forEach(([it, per]) => {
-        const room = (b.outHold?.[it] ?? 100) * b.n - b.ob[it], full = per * b.w.reduce((a, v) => a + v, 0) / 60 * dt;
-        if (full > 0) { const r = Math.max(0, room / full); for (let i = 0; i < b.n; i++) run[i] = Math.min(run[i], r); }
-      });
-      let short = false;
-      for (let i = 0; i < b.n; i++) { run[i] = Math.max(0, Math.min(1, run[i])); if (run[i] < 1 - 1e-6) short = true; }
-      b.ins.forEach(x => x.leaves.forEach((l, i) => { l._b = Math.min(x.hold, l._b + l._in * dt - run[i] * l.m / 60 * dt); }));
-      const tot = run.reduce((a, r, i) => a + r * b.w[i], 0);          // what it makes: each machine at its clock
-      Object.entries(b.outs).forEach(([it, per]) => { b.ob[it] += per * tot / 60 * dt; });
-      if (short) b.last = t + dt;
-    });
+      for (const [it, per] of Object.entries(b.outs)) {
+        const room = (b.outHold?.[it] ?? 100) * b.n - b.ob[it], full = per * b.ws / 60 * h;
+        if (full > 0) { const r = Math.max(0, room / full); for (let i = 0; i < b.n; i++) if (r < run[i]) run[i] = r; }
+      }
+      let short = false, tot = 0;
+      for (let i = 0; i < b.n; i++) { run[i] = Math.max(0, Math.min(1, run[i])); if (run[i] < 1 - 1e-6) short = true; tot += run[i] * b.w[i]; }
+      for (const x of b.ins) x.leaves.forEach((l, i) => { l._b = Math.min(x.hold, l._b + l._in * h - run[i] * l.m / 60 * h); });
+      for (const [it, per] of Object.entries(b.outs)) b.ob[it] += per * tot / 60 * h;   // what it makes: each machine at its clock
+      if (short) b.last = t + h;
+    }
     // 4. out of the slots, down the belts: each way its share, as much as the belt carries
-    B.forEach((b, bi) => Object.keys(b.outs).forEach(it => {
-      const fs = outOf[bi][it] || [], have = b.ob[it];
+    for (const b of B) for (const [it, fs] of b.outF) {
+      const have = b.ob[it];
       let sent = 0;
-      fs.forEach(f => { f.sent = Math.min(have * f.share, f.cap / 60 * dt); sent += f.sent; });
+      for (const f of fs) { f.sent = Math.min(have * f.share, f.cap / 60 * h); sent += f.sent; }
       b.ob[it] = Math.max(0, have - sent);
-    }));
-    t += dt;
+    }
+    t += h;
     if (B.every(b => t - b.last >= settle)) return { t: Math.max(...B.map(b => b.last), 0), done: B.map(b => b.last) };
   }
   return { t: Infinity, done: B.map(b => (t - b.last >= settle ? b.last : Infinity)) };

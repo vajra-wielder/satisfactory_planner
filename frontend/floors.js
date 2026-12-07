@@ -97,7 +97,7 @@ function clocksOf(b) {
   const before = layout().blocks.filter(o => o.line === b.line && o !== b && (o.id || 0) < (b.id || 0)).reduce((a, o) => a + o.count, 0);
   return Array.from({ length: Math.max(1, b.count) }, (_, i) => (all[Math.min(all.length - 1, before + i)] ?? mean) / mean);
 }
-const clockSig = b => clocksOf(b).map(v => v.toFixed(3)).join(',');
+const clockSig = b => { const f = lineOf(b.line); return !f || evenable(f) ? `e${b.count}` : clocksOf(b).map(v => v.toFixed(3)).join(','); };
 const wsum = b => clocksOf(b).reduce((a, v) => a + v, 0);        // the block's machines, in average machines
 const placed = key => layout().blocks.filter(b => b.line === key).reduce((a, b) => a + b.count, 0);
 
@@ -470,32 +470,55 @@ function grid(L, sh, floor) {
 // A* on the 1 m grid: four ways, a turn costs a little more; a cell another
 // belt of the same item already runs on is cheap (they share it), one another
 // item runs on dear (a crossing).
+// Scratch for A*, kept between calls: costs and where each state came from (valid for this search's
+// stamp only, so nothing is cleared), and a binary heap in typed arrays
+const AS = { n: 0, best: null, from: null, stamp: null, gen: 0, hk: new Float64Array(1024), hv: new Int32Array(1024), len: 0 };
+function asReset(n) {
+  if (AS.n < n) Object.assign(AS, { n, best: new Float32Array(n), from: new Int32Array(n), stamp: new Uint32Array(n), gen: 0 });
+  if (++AS.gen > 4e9) { AS.stamp.fill(0); AS.gen = 1; }
+  AS.len = 0;
+}
+function hpush(k, v) {
+  if (AS.len === AS.hk.length) { const k2 = new Float64Array(AS.len * 2), v2 = new Int32Array(AS.len * 2); k2.set(AS.hk); v2.set(AS.hv); AS.hk = k2; AS.hv = v2; }
+  const K = AS.hk, V = AS.hv;
+  let i = AS.len++;
+  while (i) { const q = (i - 1) >> 1; if (K[q] <= k) break; K[i] = K[q]; V[i] = V[q]; i = q; }
+  K[i] = k; V[i] = v;
+}
+function hpop() {
+  const K = AS.hk, V = AS.hv, top = V[0], k = K[--AS.len], v = V[AS.len], n = AS.len;
+  let i = 0;
+  for (;;) { const l = 2 * i + 1; if (l >= n) break; const m = l + 1 < n && K[l + 1] < K[l] ? l + 1 : l; if (K[m] >= k) break; K[i] = K[m]; V[i] = V[m]; i = m; }
+  K[i] = k; V[i] = v;
+  return top;
+}
 function astar(g, a, b, use, key, cross = 4) {
   const { W, D, c } = g;
   const cell = p => [Math.min(W - 1, Math.max(0, Math.floor(p[0]))), Math.min(D - 1, Math.max(0, Math.floor(p[1])))];
   const [sx, sy] = cell(a), [tx, ty] = cell(b);
-  const S = sy * W + sx, T = ty * W + tx, DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const S = sy * W + sx, T = ty * W + tx, DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
   if (S === T) return [S];
-  const best = new Float32Array(W * D * 4).fill(Infinity), from = new Int32Array(W * D * 4).fill(-1), heap = [];
-  const push = (f, s) => { heap.push([f, s]); let i = heap.length - 1; while (i) { const q = (i - 1) >> 1; if (heap[q][0] <= heap[i][0]) break; [heap[q], heap[i]] = [heap[i], heap[q]]; i = q; } };
-  const pop = () => { const t = heap[0], e = heap.pop(); if (heap.length) { heap[0] = e; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return t; };
-  for (let d = 0; d < 4; d++) { best[S * 4 + d] = 0; push((Math.abs(sx - tx) + Math.abs(sy - ty)) * 0.35, S * 4 + d); }
+  asReset(W * D * 4);
+  const { best, from, stamp, gen } = AS;
+  const get = s => (stamp[s] === gen ? best[s] : Infinity);
+  const set = (s, v, f) => { stamp[s] = gen; best[s] = v; from[s] = f; };
+  for (let d = 0; d < 4; d++) { set(S * 4 + d, 0, -1); hpush((Math.abs(sx - tx) + Math.abs(sy - ty)) * 0.35, S * 4 + d); }
   let end = -1, n = 0;
-  while (heap.length && n++ < 400000) {
-    const [, s] = pop(), cc = s >> 2, d = s & 3;
+  while (AS.len && n++ < 400000) {
+    const s = hpop(), cc = s >> 2, d = s & 3;
     if (cc === T) { end = s; break; }
-    const x = cc % W, y = (cc / W) | 0;
+    const x = cc % W, y = (cc / W) | 0, bs = best[s];
     for (let nd = 0; nd < 4; nd++) {
       if (nd === (d + 2) % 4) continue;
-      const nx = x + DIRS[nd][0], ny = y + DIRS[nd][1];
+      const nx = x + DX[nd], ny = y + DY[nd];
       if (nx < 0 || ny < 0 || nx >= W || ny >= D) continue;
       const nc = ny * W + nx;
       let step = nc === T || nc === S ? 1 : c[nc];
-      if (!isFinite(step)) continue;
+      if (step === Infinity) continue;
       const u = use.get(nc);
       if (u) step = u.has(key) ? step * 0.35 : step + cross;
-      const gg = best[s] + step + (nd !== d ? 2 : 0), ns = nc * 4 + nd;
-      if (gg < best[ns]) { best[ns] = gg; from[ns] = s; push(gg + (Math.abs(nx - tx) + Math.abs(ny - ty)) * 0.35, ns); }
+      const gg = bs + step + (nd !== d ? 2 : 0), ns = nc * 4 + nd;
+      if (gg < get(ns)) { set(ns, gg, s); hpush(gg + (Math.abs(nx - tx) + Math.abs(ny - ty)) * 0.35, ns); }
     }
   }
   if (end < 0) return null;
@@ -542,7 +565,18 @@ let P_FA = null;                             // the start-up the plan being made
 
 // Everything the floors show: blocks, belts (shared runs, with their mergers
 // and splitters), lifts, crossings, problems
-export function plan({ route = true } = {}) {
+// The plan last made, kept while nothing it depends on changes (picking a block, hovering: no routing)
+let PMEMO = null;
+export function plan({ route = true, ripup = true } = {}) {
+  const L0 = layout(), { parts: _p, done: _d, ...rest } = L0;
+  const key = JSON.stringify([rest, route, ripup, PROGRESS.belt, PROGRESS.pipe, FROZEN ? 1 : 0, !!BOARD, CUR]), FA = factory();
+  if (PMEMO && PMEMO.key === key && PMEMO.FA === FA && PMEMO.res === RESULT && PMEMO.logi === LOGISTICS && PMEMO.blocks.length === L0.blocks.length
+      && PMEMO.blocks.every((b, i) => b === L0.blocks[i]) && PMEMO.floors.every((f, i) => f === L0.floors[i])) return PMEMO.P;
+  const P = makePlan(route, ripup);
+  PMEMO = { key, FA: P.FA, res: RESULT, logi: LOGISTICS, blocks: [...L0.blocks], floors: [...L0.floors], P };
+  return P;
+}
+function makePlan(route, ripup) {
   const FA = factory();                       // the splits these shapes are drawn with
   P_FA = FA;
   const L = layout(), { legs: ls, sh } = legs();
@@ -587,7 +621,7 @@ export function plan({ route = true } = {}) {
   // a second pass: each way that crosses another, taken up and laid again round the rest (the
   // smallest first) — kept if it crosses less, else put back
   const crosses = (F, cells, key) => cells.filter(c => [...(F.use.get(c)?.keys() || [])].some(k => k !== key)).length;
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < (ripup ? 2 : 0); pass++) {
     let better = false;
     [...todo].reverse().forEach(pt => {
       const F = floors[pt.floor], was = crosses(F, pt.cells, pt.key);
@@ -844,7 +878,7 @@ function lay(L, f0, bs) {
   [0, 1].forEach(rot => [build, [...build].reverse(), big].forEach(order => {
     bs.forEach(b => { b.rot = rot; });
     pack(order);
-    const c = cost(plan());
+    const c = cost(plan({ ripup: false }));     // trials: one routing pass (the layout kept gets both)
     if (!best || c < best.c) best = { c, sn: snap(), order, cols: bs.map(b => b.cols) };
   }));
   put(best.sn);
@@ -852,7 +886,7 @@ function lay(L, f0, bs) {
   for (const b of best.order) {
     b.rot = ((b.rot || 0) + 2) % 4;
     pack(best.order);
-    const c = cost(plan());
+    const c = cost(plan({ ripup: false }));
     if (c < best.c - 1e-6) best = { ...best, c, sn: snap() };
     put(best.sn);
   }

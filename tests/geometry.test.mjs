@@ -255,3 +255,14 @@ test('each machine at its own clock: what it takes and makes, and the slow one l
   assert.ok(!(p.t <= 60), JSON.stringify(p));
   assert.equal(planGroups(4, [{ per: 25.5, hold: 100 }], 0, 1, { dt: 1 }).t, 0, 'even: exact at once');
 });
+
+test('a big factory simulates quickly: 600 machines, hours of start-up, in well under a second or two', () => {
+  // 12 blocks of 50 in a chain, each a manifold that takes hours to fill — the slow case it once was
+  const blocks = Array.from({ length: 12 }, (_, i) => ({ n: 50, ins: [{ item: `i${i}`, per: 10, hold: 100 }], outs: { [`i${i + 1}`]: 10 }, outHold: { [`i${i + 1}`]: 100 } }));
+  const feeds = [{ to: 0, item: 'i0', from: -1, rate: 500 }, ...blocks.slice(1).map((_, i) => ({ to: i + 1, item: `i${i + 1}`, from: i, share: 1, delay: 20 })),
+    { to: -1, item: 'i12', from: 11, share: 1 }];
+  const t0 = performance.now();
+  simulateFactory(blocks, feeds);
+  const ms = performance.now() - t0;
+  assert.ok(ms < 3000, `${Math.round(ms)} ms`);
+});
