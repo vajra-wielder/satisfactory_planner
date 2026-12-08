@@ -559,8 +559,14 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
   };
   const evalBlock = (b, bi, t) => {
     bring(b, t);
+    b.dirty = false;                                   // before what it sends: a block that feeds itself is looked at again
     for (const x of b.ins) for (const f of x.fs) { bringF(f, t); f.at = arrival(f, t); }
     for (const [, , fs] of b.outF) for (const f of fs) bringF(f, t);
+    // what it hands itself (a Blender's acid back into its own input, no length): what goes round must equal
+    // what comes back — linear between events, so a secant step lands on it
+    const self = (b.self ??= b.ins.flatMap(x => x.fs).filter(f => f.from === bi && f.delay === 0));
+    self.forEach(f => { f.pa = null; });
+    for (let k = 0, conv = false; !conv; k++) {
     const run = b.run;
     // what it makes may go only as fast as its belts take it: a belt backed up to its start, what's taken off it
     const room = b.outF.map(([it, per, fs]) => [it, per, fs.reduce((a, f) => a + (jammed(f) ? Math.min(f.cap, f.took) : f.cap), 0)]);
@@ -641,6 +647,15 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       b.dob[it] = made - (out - Math.max(0, left));
       if (b.ob[it] <= 1e-9 && b.dob[it] < 0) b.dob[it] = 0;
     }
+    conv = true;
+    for (const f of self) {
+      const a = f.at, v = f.send;
+      if (Math.abs(v - a) <= 1e-9 || k > 12) continue;
+      const m = f.pa != null && Math.abs(a - f.pa) > 1e-12 ? (v - f.ps) / (a - f.pa) : 0;
+      f.pa = a; f.ps = v; f.at = Math.max(0, Math.min(f.cap, m < 1 - 1e-9 ? a + (v - a) / (1 - m) : v));
+      conv = false;
+    }
+    }
     // its next event: a slot full or empty, its output slot full or empty
     let nx = Infinity;
     for (const x of b.ins) x.leaves.forEach((l, i) => {
@@ -654,7 +669,6 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       else if (d < -1e-12 && b.ob[it] > 1e-9) nx = Math.min(nx, b.ob[it] / -d);
     }
     b.next = t + nx;
-    b.dirty = false;
   };
   let t = 0, first = null, n = 0;
   const settle = () => {

@@ -253,7 +253,7 @@ function links() {
     const takers = share(byLine[f.recipe_key] || []);
     Object.entries(f.inputs || {}).forEach(([it, rate]) => {
       if (!takers.length) return;
-      const makers = (made[it] || []).filter(([g]) => g !== f), madeTot = makers.reduce((a, [, r]) => a + r, 0);
+      const makers = made[it] || [], madeTot = makers.reduce((a, [, r]) => a + r, 0);
       const fromMakers = Math.min(rate, madeTot * (rate / Math.max(used[it] || rate, 1e-9)));
       takers.forEach(([c, sc]) => {
         let inside = 0;
@@ -1269,7 +1269,7 @@ function inspector() {
   // outputs: the collector's belt, how mergers share it, byproducts
   const outHTML = s.outs.map((it, j) => {
     const r = f.outputs[it] / N * wsum(SEL), cr = carrier(it, r), pct = r / (cr.cap || Infinity) * 100;
-    const taken = lines().some(g => g !== f && (g.inputs || {})[it] > 0);
+    const taken = lines().some(g => (g.inputs || {})[it] > 0);
     return `<div class="fl-mf"><b>${esc(itemName(it))}</b> out ${num(r)}/min on ${cr.label}${cr.n > 1 ? ` — split the collector: ${cr.n} ${cr.fluid ? 'pipes' : 'belts'}` : ` (${Math.round(pct)}% of it)`}.
       ${cr.fluid ? (cr.n === 1 && pct > 99.9 ? 'A full pipe: any hold-up downstream stops the machines at once.' : 'The machines push into it; it holds them back only once full.')
         : cr.n === 1 && pct > 99.9 ? 'Exactly full: each merger along it gives the belt and the machine equal turns — it keeps up, with nothing to spare.'

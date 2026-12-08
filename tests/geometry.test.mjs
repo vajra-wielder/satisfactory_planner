@@ -237,6 +237,20 @@ test('fluids fill their slots too: a pipe manifold shares evenly, a slot (50 m³
   assert.equal(simulateFactory([ref], [{ ...feeds[0], rate: 100 }, feeds[1]], { max: 300 }).t, Infinity);
 });
 
+test('a byproduct into its own input (a Blender\'s acid) comes up; one taken only far down backs up and stops it', () => {
+  // 10 Blenders take 40 acid each and give 10 back: 300/min from outside, the rest their own
+  const bl = { n: 10, ins: [{ item: 'acid', per: 40, hold: 50, fluid: true }], outs: { cell: 25, acid: 10 }, outHold: { cell: 200, acid: 50 } };
+  const r = simulateFactory([bl], [{ to: 0, item: 'acid', from: -1, rate: 300 }, { to: 0, item: 'acid', from: 0, share: 1 }, { to: -1, item: 'cell', from: 0, share: 1 }]);
+  assert.ok(isFinite(r.t), JSON.stringify(r));
+  // a chain whose first block also makes x, taken only 10 stages down: x backs up, the first block stops,
+  // the chain starves and never reaches the block that would take it — as in the game
+  const n = 12, blocks = Array.from({ length: n }, (_, i) => ({ n: 8, ins: [{ item: `i${i}`, per: 30, hold: 100 }, ...(i === 10 ? [{ item: 'x', per: 10, hold: 100 }] : [])],
+    outs: { [`i${i + 1}`]: 30, ...(i ? {} : { x: 10 }) }, outHold: { [`i${i + 1}`]: 100, x: 100 } }));
+  const feeds = [{ to: 0, item: 'i0', from: -1, rate: 240 }, ...blocks.slice(1).map((_, i) => ({ to: i + 1, item: `i${i + 1}`, from: i, share: 1, delay: 10, cap: 780 })),
+    { to: -1, item: `i${n}`, from: n - 1, share: 1 }, { to: 10, item: 'x', from: 0, share: 1, delay: 30, cap: 780 }];
+  assert.equal(simulateFactory(blocks, feeds).t, Infinity);
+});
+
 test('each machine at its own clock: what it takes and makes, and the slow one last', () => {
   // 3 smelters at 100% and one at 40% (of the average 85%): they make what their clocks say
   const w = [100, 100, 100, 40].map(c => c / 85);
