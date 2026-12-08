@@ -208,11 +208,9 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   machines and extractors draw — what it takes to start it), the goals (a
   power plant's as power made), machines, space, shards, sloops, the ceiling
 - Right panel, for reviewing and improving the plan: Analysis (what limits
-  the plan), Alternates (new ones worth unlocking, and the solver's pruning),
-  Build cost (one list of machines and extractors, then the materials — add any
-  other saved factories or the grid's geothermal to one list — then the build
-  sheet) and Issues. Its rail shows a
-  count on each; a click or 1 / 2 / 3 / 4 opens one, again closes it; the
+  the plan), Alternates (new ones worth unlocking, and the solver's pruning)
+  and Issues. Its rail shows a
+  count on each; a click or 1 / 2 / 3 opens one, again closes it; the
   wheel over the rail steps through them; `]` opens or closes the panel.
   Issues opens by itself when a solve falls short
 - Your factories (Ctrl+O): each card shows what it makes for its goals, its
@@ -231,7 +229,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 - What if (Analysis): a slider for each resource and each fixed goal — drag
   one and the goal follows as you drag (a fast solve with machines in
   fractions); Use it puts the number in the factory and solves
-- Floor planner (📐 on the build sheet, or the search box): the plan's lines
+- Floor planner (in the top bar, or the search box): the plan's lines
   in a list, and every floor in one drawing, side by side (floor 1 on the
   left), each a grid of 8 m foundations at true scale; a lift is a link drawn
   from the floor it leaves to the floor it lands on, so you see the whole
@@ -310,9 +308,11 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   platform), drawn just outside the edge and counted in the parts; by
   default how the Blackboard's route brings it, with the trucks or freight
   cars that route needs
-- Build guide: all the work — every saved factory, each after the factories
-  that feed it, with what it mines and what it brings in from the others (one
-  with no floors laid out yet is laid out for the guide). Then floor by floor
+- Build guide (in the floor planner, or the search box): all the work — what
+  all of it takes up top (against your storage, once a save is read), then
+  every saved factory, each after the factories that feed it, with what it
+  mines, what it brings in from the others and what it takes (one with no
+  floors laid out yet is laid out for the guide), and the grid's geothermal. Then floor by floor
   from the ground up, each floor's drawing and its steps in order — foundations, machines, the splits and manifolds,
   belts and pipes (with junctions and overpasses), lifts and pumps up from
   it, docks — each with a box to tick, and what the floor takes besides the
@@ -337,8 +337,8 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   its costs, belt speeds and pump head lift instead). Tick each part as it's
   built; splitters, mergers, smart and programmable splitters, pumps and
   fluid buffers your save has near the factory's machines count by
-  themselves. Saved with the factory: the build sheet and What's left
-  everywhere count what's still to build with the machines. Hover a belt or a lift (or its link): what, how
+  themselves. Saved with the factory: the build guide counts it in what
+  all the work takes. Hover a belt or a lift (or its link): what, how
   much, from where to where, how many belts at your tier, how high, its
   pumps. Up top: floors, foundations, height, metres of belt, lifts,
   crossings, pumps, MW. Saved with the factory, undoable; it never makes it
@@ -347,20 +347,9 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   it runs, where it stands) and what your storage containers and dimensional
   depot hold. Each machine counts toward the nearest saved factory (by its
   nodes) that runs its recipe, no line past what it needs; extractors are
-  built where the save mines the nodes. The build sheet marks each line ✓, 3/8
-  or to build, the machine list says how many are left, and What's left
-  everywhere lists every saved factory's unbuilt lines and extractors with the
-  materials for all of it against what your storage holds
-- Build sheet (Build cost, under the materials): every line the plan runs,
-  in the order you'd build it — its machines and clock (the even clock the
-  plan uses, the least power, or all but one at 100%, the easiest to set),
-  what goes in and out and the belt or pipe each needs at your tier (or how
-  many). ⑂ on an input says how the belt reaches the machines: a manifold
-  (easiest — a splitter in front of each, they fill up), or a balancer as a
-  split that repeats ("split 2 ways, four times over: 1 → 2 → 4 → 8 → 16
-  belts of 30/min, one per Smelter"), with the loop-back merger when the
-  count needs one, per belt when it takes several; Draw it shows the drawing
-  in its own window. The lines go into Copy as a list too
+  built where the save mines the nodes. The build guide says how many of
+  each factory's machines your save has, and sets what all the work takes
+  against what your storage holds
 - Limits point at fixes: in Analysis, a resource that limits the plan lists
   the nearest free nodes of it (no other factory mines them) — how far from
   this factory's nodes, what each gives at your miner, and about how much
@@ -492,7 +481,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 - Flow-rate visualization
 - Source, sink, surplus, and error tracking
 - Every item has one colour, the same everywhere (graph links, tree tiles and
-  links, the build sheet, split drawings, the Blackboard's bands)
+  links, the floor planner, split drawings, the Blackboard's bands)
 - A link near what one belt at your tier carries glows amber, one over it
   red, as do the links out of a resource the plan uses all of. Nothing
   animates: the graph only draws when something changes
@@ -565,8 +554,7 @@ satisfactory-planner/
 │   ├── main.js           wiring, solve (and solving by itself), save/open, undo
 │   ├── state.js          shared state, every call to the server, the map's nodes
 │   ├── sidebar.js        the left panel: goals, constraints, the supply
-│   ├── ui.js             results bar, build cost and the build sheet (lines, clocks,
-│   │                     belts, splits, floor planner), Analysis (limits, what-if sliders),
+│   ├── ui.js             results bar, Analysis (limits, what-if sliders),
 │   │                     saved factories, comparing two plans, the re-solve chain
 │   ├── unlocks.js        Unlocks, the Alternates tab, reading a save
 │   ├── goal-tree.js      the Tree view: what your resources can become, goals on it

@@ -86,14 +86,6 @@ html, body {
 .dk-badge.ok { background: rgba(52,211,153,.2); color: #34d399; border-color: rgba(52,211,153,.5); }
 .dk-badge.bad { background: var(--err-dim, rgba(239,68,68,.2)); color: var(--err, #f87171); border-color: rgba(239,68,68,.5); }
 .dk-badge.warn { background: rgba(251,191,36,.18); color: #fbbf24; border-color: rgba(251,191,36,.45); }
-#dk-build .bcb { padding: 0; max-height: none; border: none; }
-.bc-add { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 11px; color: var(--t2);
-  padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--b); }
-.bc-add label { display: flex; align-items: center; gap: 3px; cursor: pointer; }
-.bc-add input { width: auto; margin: 0; }
-.bc-top { display: flex; align-items: center; justify-content: space-between; }
-.bc-h { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--t3); margin: 12px 0 4px; }
-.bc-h:first-of-type { margin-top: 4px; }
 
 /* ── Far-off places: your factories, unlocks for every factory ── */
 .far { display: none; position: fixed; inset: 0; z-index: 1500; background: rgba(0,0,0,.55); }
@@ -746,33 +738,9 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .sp-in { font-size: 12px; color: var(--t2); margin-bottom: 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sp-in input { width: 64px; font-family: var(--mono); }
 .cmp-b { display: flex; gap: 6px; margin-top: 12px; }
-.bs-l { border-top: 1px solid var(--b); padding: 6px 0 4px; }
-.bs-h { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.bs-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t); }
-.bs-k { font-family: var(--mono); font-size: 11px; color: var(--acc); white-space: nowrap; }
-.bs-b { font-size: 10px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); white-space: nowrap; }
-.bs-b.done { border-color: var(--ok, #22c55e); color: var(--ok, #22c55e); }
-.bc-left { color: var(--warn); font-size: 11px; }
-.bc-done { color: var(--ok, #22c55e); font-size: 11px; }
-.bc-save { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 2px 0 6px; flex-wrap: wrap; }
-.lf-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 12px; }
-.lf-f { border: 1px solid var(--b); border-radius: var(--r); padding: 8px; }
-.lf-h { font-weight: 600; margin-bottom: 4px; }
-.bs-alt { text-align: right; margin: 0; font-size: 10px; }
-.bs-io { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--t2); padding-left: 8px; }
-.bs-io > span:first-child { flex: 1; }
 .bs-c { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; vertical-align: 1px; }
-.bs-io b { font-family: var(--mono); font-weight: 600; color: var(--t); }
-.bs-io.out { color: var(--t3); }
-.fd-h { font-size: 12px; color: var(--t); margin-bottom: 4px; }
-.fd-h b, .fd-w b { color: var(--acc); font-weight: 600; }
+.fd-w b { color: var(--acc); font-weight: 600; }
 .fd-w { font-size: 11px; color: var(--t2); line-height: 1.5; margin: 4px 0; }
-.fd-ol { margin: 2px 0 0 16px; padding: 0; }
-.fd-ol li { margin: 1px 0; }
-.fd-ol li.n-hint { list-style: none; margin-left: -16px; }
-.fd-draw { margin-top: 4px; }
-.bs-sp { padding: 0 6px !important; }
-.bs-sp.on { border-color: var(--acc); color: var(--acc); }
 .bs-d:not(:empty) { margin: 4px 0 6px 8px; padding: 6px; border: 1px solid var(--b2); border-radius: var(--rsm); background: var(--p2); overflow: auto; }
 .sp-e { fill: none; stroke: #5aa0e8; stroke-width: 2; opacity: .8; }
 .sp-e.back { stroke-dasharray: 5 4; stroke: #8f7cf0; }
@@ -841,11 +809,6 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .rbl { font-size: 10px; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; }
 .rbsep { display: none; }   /* spacing alone, so the bar fits one row */
 
-.bcb { padding: 6px 13px 10px; max-height: 240px; overflow-y: auto; border-top: 1px solid var(--b); }
-.bcr { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid var(--b); font-size: 12px; }
-.bcr:last-child { border: none; }
-.bcr span:first-child { color: var(--t2); }
-.bcr span:last-child  { font-family: var(--mono); color: var(--acc); font-weight: 500; }
 
 /* Graph controls (bottom-left) */
 #gctrl { position: absolute; bottom: 12px; left: 12px; z-index: 20; display: flex; flex-direction: column; gap: 4px; }
@@ -1064,6 +1027,10 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
   </div>
   <div style="display:flex;align-items:center;gap:6px;margin-left:auto">
     <button id="btn-keys" class="tb-action-btn" title="Every shortcut  (?)">?</button>
+    <button id="bs-plan" class="tb-action-btn" title="Floor planner: the lines on floors, the belts and pipes between them — and the build guide to all the work">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 12h18M12 3v18"/></svg>
+      Floor planner
+    </button>
     <button id="btn-blackboard" class="tb-action-btn" title="Blackboard — logistics between and inside factories  (Ctrl+P · Alt+→ to step through its tabs)">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="3" y="4" width="18" height="13" rx="1.5"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -1234,9 +1201,6 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
     <div class="dk-pane ts" id="dk-analysis" data-title="Analysis" data-sub="what limits this plan" style="display:none">
       <div id="analysis-body"></div>
     </div>
-    <div class="dk-pane ts" id="dk-build" data-title="Build cost" data-sub="machines, materials and each line to place" style="display:none">
-      <div id="bcb" class="bcb"></div>
-    </div>
     <div class="dk-pane ts" id="dk-issues" data-title="Issues" data-sub="from the last solve" style="display:none">
       <div class="wmit-list" id="wmit-list"></div>
     </div>
@@ -1246,9 +1210,7 @@ kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border: 1px sol
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span class="rail-l">Analysis</span></button>
     <button class="rail-btn" data-dk="alts" title="Alternates worth unlocking, and how the solver pruned the recipes  (2)">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></svg><span class="rail-l">Alts</span><span class="dk-badge" id="dkb-alts"></span></button>
-    <button class="rail-btn" data-dk="build" title="Build cost: machines and materials  (3)">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"/><path d="M5 20V8l7-5 7 5v12"/><path d="M9 20v-6h6v6"/></svg><span class="rail-l">Build</span><span class="dk-badge" id="bcc"></span></button>
-    <button class="rail-btn" data-dk="issues" title="Issues from the last solve  (4)">
+    <button class="rail-btn" data-dk="issues" title="Issues from the last solve  (3)">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span class="rail-l">Issues</span><span class="dk-badge" id="btn-issues-count"></span></button>
   </div>
 </aside>

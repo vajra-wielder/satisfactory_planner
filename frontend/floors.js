@@ -1040,8 +1040,19 @@ function guideSection() {
       ${steps.filter(([, li]) => li.length).map(([h, li], i) => `<h4>${i + 1}. ${h}</h4><ul>${li.join('')}</ul>`).join('')}
       <p class="mat"><b>Besides the machines, this floor takes:</b> ${mats || '—'}</p></section>`;
   });
-  return `<h2>${esc(SC.name || 'Factory')}</h2><p>${L.floors.length} floor${L.floors.length > 1 ? 's' : ''}, from the ground up. From empty, every machine is at 100% after ${secs(FA.t)}.</p>${pre}${floors.join('')}`;
+  // what it all takes: the machines, the miners, and every floor's belts, pipes, splitters…
+  const mats = { ...(RESULT.build_cost || {}) }, add = o => Object.entries(o || {}).forEach(([k, v]) => { mats[k] = (mats[k] || 0) + v; });
+  Object.values(RESULT.extractor_build || {}).forEach(e => add(e.cost));
+  add(partsOf(P0).materials);
+  // what your save has of its machines
+  const got = BUILT.p?.factories?.[BUILT.key]?.lines, need = lines().reduce((a, f) => a + f.machines_final, 0);
+  const have = got ? lines().reduce((a, f) => a + Math.min(f.machines_final, got[f.recipe_key]?.[1] || 0), 0) : 0;
+  const html = `<h2>${esc(SC.name || 'Factory')}</h2><p>${L.floors.length} floor${L.floors.length > 1 ? 's' : ''}, from the ground up. From empty, every machine is at 100% after ${secs(FA.t)}.${
+    got ? ` Your save has <b>${have} of its ${need} machines</b>.` : ''}</p>
+    <p class="mat"><b>It takes:</b> ${matsTxt(mats)}</p>${pre}${floors.join('')}`;
+  return { html, mats };
 }
+const matsTxt = m => Object.entries(m).filter(([, a]) => a > 0).sort((a, b) => b[1] - a[1]).map(([it, a]) => `${esc(itemName(it))} ${num(a)}`).join(' · ') || '—';
 // Another saved factory, for a moment, in place of the open one: its plan, its floors (laid out
 // for it if it has none yet — not saved), its routed lengths
 function asFactory(d, fn) {
@@ -1068,8 +1079,22 @@ async function guideHTML() {
   const byName = new Map(all.map(f => [f.key, f]).concat(all.map(f => [f.name, f]))), seen = new Set(), order = [];
   const visit = f => { if (seen.has(f)) return; seen.add(f); (f.from_factories || []).forEach(x => byName.get(x.factory) && visit(byName.get(x.factory))); order.push(f); };
   all.forEach(visit);
-  const parts = order.map(f => `<section class="fac">${f.self && layout().blocks.length ? guideSection() : f.result?.flows?.length ? asFactory(f, guideSection)
-    : `<h2>${esc(f.name)}</h2><p>Not solved yet: open it once and it solves, then it's in here.</p>`}</section>`);
+  const sections = order.map(f => (f.self && layout().blocks.length ? guideSection() : f.result?.flows?.length ? asFactory(f, guideSection)
+    : { html: `<h2>${esc(f.name)}</h2><p>Not solved yet: open it once and it solves, then it's in here.</p>`, mats: {} }));
+  // the power grid's geothermal generators: work too
+  const grid = ((await fetch('/api/build-list').then(r => r.json()).catch(() => ({}))).factories || []).find(f => f.key === '@grid');
+  if (grid) sections.push({ html: `<h2>Power grid</h2><ul>${Object.entries(grid.extractors).map(([m, n]) => `<li><span class="ck"></span><span>${n} × ${esc(m.replace(/_/g, ' '))}</span></li>`).join('')}</ul>
+    <p class="mat"><b>It takes:</b> ${matsTxt(grid.materials)}</p>`, mats: grid.materials });
+  const parts = sections.map(x => `<section class="fac">${x.html}</section>`);
+  // all of it, against what your save's storage holds
+  const total = {};
+  sections.forEach(x => Object.entries(x.mats).forEach(([k, v]) => { total[k] = (total[k] || 0) + v; }));
+  const stock = BUILT.p?.stock;
+  const totalHTML = `<h3>All of it takes</h3><table class="tot"><tr><th>Material</th><th>Needed</th>${stock ? '<th>In storage</th><th></th>' : ''}</tr>${
+    Object.entries(total).filter(([, a]) => a > 0).sort((a, b) => b[1] - a[1]).map(([it, a]) => {
+      const h = stock?.[it] || 0, short = Math.max(0, a - h);
+      return `<tr><td>${esc(itemName(it))}</td><td>${num(a)}</td>${stock ? `<td>${num(h)}</td><td>${short ? `${num(short)} short` : '✓'}</td>` : ''}</tr>`;
+    }).join('')}</table>${stock ? `<p class="n-hint">Storage from ${esc(BUILT.p.file || 'your save')}.</p>` : ''}`;
   const css = [...document.querySelectorAll('style')].map(x => x.textContent).join('\n');
   return `<!doctype html><html><head><meta charset="utf-8"><title>Build guide</title>
     <style>${css}
@@ -1077,11 +1102,11 @@ async function guideHTML() {
     .guide h1 { font-size: 20px; margin: 0 0 4px } .guide h2 { margin: 34px 0 6px; font-size: 19px; border-bottom: 2px solid #111 } .guide h3 { margin: 22px 0 8px; font-size: 16px }
     .guide h3 small { color: #666; font-weight: 400; font-size: 12px } .guide h4 { font-size: 13.5px; margin: 12px 0 4px } .guide .fac { break-before: page } .guide .fac:first-of-type { break-before: auto } .guide ul { list-style: none; padding: 0; margin: 0 }
     .guide li { padding: 3px 0; display: flex; gap: 8px; align-items: baseline } .guide .ck { flex: none; width: 11px; height: 11px; border: 1.5px solid #555; border-radius: 2px; display: inline-block }
-    .guide svg { background: #0c0e13; border-radius: 6px; max-width: 100% } .guide .mat { color: #333 } .guide section { break-inside: avoid-page }
+    .guide svg { background: #0c0e13; border-radius: 6px; max-width: 100% } .guide .mat { color: #333 } .guide .tot { border-collapse: collapse; margin: 4px 0 8px } .guide .tot td, .guide .tot th { padding: 2px 14px 2px 0; text-align: right } .guide .tot td:first-child, .guide .tot th:first-child { text-align: left } .guide section { break-inside: avoid-page }
     .guide .fl-bt, .guide .fl-flab { display: none } .guide .fl-floor.cur { stroke: #2a2f3a; stroke-width: 1 } @media print { .guide .noprint { display: none } }
     </style></head><body class="guide"><h1>Build guide</h1>
     <p>All the work: ${order.length} factor${order.length > 1 ? 'ies' : 'y'}, each after those that feed it; tick as you go.
-    <button class="noprint" onclick="print()">Print</button></p>${parts.join('')}</body></html>`;
+    <button class="noprint" onclick="print()">Print</button></p>${totalHTML}${parts.join('')}</body></html>`;
 }
 export async function openGuide() {
   const w = window.open('', '_blank');

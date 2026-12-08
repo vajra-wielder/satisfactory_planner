@@ -18,6 +18,14 @@ try { playwright = require('playwright'); } catch { console.log('skip: Playwrigh
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SUITES = {};
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// the build guide to all the work, as text (it opens in its own window)
+const guideText = async page => {
+  const [g] = await Promise.all([page.context().waitForEvent('page'), page.evaluate(() => import('/frontend/floors.js').then(m => m.openGuide()))]);
+  await g.waitForSelector('h2', { timeout: 60000 });
+  const t = await g.locator('body').innerText();
+  await g.close();
+  return t;
+};
 // A resource typed in by hand (the search box's action), and a goal of a kind:
 // obj (the most of it), must, min, max or sto — "+ Add goal", then its kind
 const addRes = async page => {
@@ -176,13 +184,12 @@ SUITES.sidebar = async ({ B, api, chromium, stop, log }) => {
       assert.ok(s.available_resources.Iron_Ore > 0 && s.available_resources.Limestone === 120 && s.available_resources.Iron_Plate === 20);
     });
 
-    await step('the build cost counts the extractors', async () => {
+    await step('the build guide counts the extractors; there is no build tab', async () => {
       await page.keyboard.press('Control+r');
       await page.waitForFunction(() => !document.getElementById('bsolve').disabled, null, { timeout: 120000 }); await sleep(400);
-      await page.click('#dk-rail [data-dk="build"]'); await sleep(200);
-      const bc = await page.locator('#bcb').innerText();
-      assert.match(bc, /Miner Mk\.3/); assert.match(bc, /Water Extractor/);
-      assert.doesNotMatch(bc, /Extractors\n|Somersloops|Power Shards|Belts, pipes/i, 'one machines list; shards and sloops are on the bar');
+      assert.equal(await page.locator('#dk-rail [data-dk="build"]').count(), 0);
+      const t = await guideText(page);
+      assert.match(t, /Mining[\s\S]*Miner Mk\.3/, t.slice(0, 600)); assert.match(t, /Water Extractor/);
     });
 
     await step('the analysis opens', async () => {
@@ -342,15 +349,12 @@ SUITES.blackboard = async ({ B, api, chromium, stop, log }) => {
       assert.equal(layout.layout.geysers.length, 2);
       assert.equal(layout.grid.count, 2);
     });
-    check('one build cost, on the right panel: add saved factories and the grid to it', async () => {
+    check('the build guide: every saved factory, and the grid, and what all of it takes', async () => {
       await page.keyboard.press('Escape'); await sleep(200);   // off the Blackboard
-      assert.equal(await page.locator('#bb-tabs button[data-tab="build"]').count(), 0, 'no second build list');
-      await page.mouse.click(700, 400); await page.keyboard.press('3');
-      await page.waitForFunction(() => /Power grid/.test(document.querySelector('#bcb .bc-add')?.innerText || ''));   // read afresh
-      for (const c of await page.locator('#bcb .bc-add input:not([disabled])').all()) { await c.check(); await sleep(100); }
-      const t = await page.locator('#bcb').innerText();
-      assert.match(t, /Smelter/, t); assert.match(t, /Geothermal Generator\s+×2/, t);
-      await page.keyboard.press('3'); await page.click('#btn-blackboard'); await page.waitForSelector('#bb-modal.show'); await sleep(300);
+      const t = await guideText(page);
+      assert.match(t, /All of it takes/, t.slice(0, 400)); assert.match(t, /Smelter/);
+      assert.match(t, /Power grid[\s\S]*2 × Geothermal/, t.slice(-800));
+      await page.click('#btn-blackboard'); await page.waitForSelector('#bb-modal.show'); await sleep(300);
     });
     check('items: Iron Rod — sent out, taken, stored and free; storage changed here is saved in its factory', async () => {
       await openItem('iron rod'); await sleep(200);
@@ -518,15 +522,15 @@ SUITES.nav = async ({ B, api, chromium, stop, log }) => {
       await page.keyboard.press('Escape'); await sleep(150);
       assert.equal(await page.locator('#nav-help.show').count(), 0);
     });
-    await step('3 opens Build cost on the right, the wheel over its rail steps tabs, 3 again closes it', async () => {
-      await page.mouse.click(700, 400); await page.keyboard.press('3'); await sleep(300);
+    await step('2 opens Alternates on the right, the wheel over its rail steps tabs, 3 (Issues) again closes it', async () => {
+      await page.mouse.click(700, 400); await page.keyboard.press('2'); await sleep(300);
       const head = () => page.locator('#dk-title').innerText();
-      assert.match(await head(), /Build cost/i);
+      assert.match(await head(), /Alternates/i);
       const b = await page.locator('#dk-rail').boundingBox();
       await page.mouse.move(b.x + b.width / 2, b.y + 80);
       await page.mouse.wheel(0, 120); await sleep(300);
       assert.match(await head(), /Issues/i);
-      await page.keyboard.press('4'); await sleep(200);
+      await page.keyboard.press('3'); await sleep(200);
       assert.equal(await page.locator('#app.dk-open').count(), 0);
     });
     await step('Ctrl+O factories and Ctrl+U unlocks open far off; Esc closes them', async () => {
@@ -1302,25 +1306,10 @@ SUITES.build = async ({ B, api, chromium, stop, log }) => {
     await page.keyboard.press('Control+r');
     await page.waitForFunction(() => /plate/i.test(document.getElementById('rb')?.innerText || ''), null, { timeout: 60000 });
 
-    await step('build sheet: each line in build order, its clocks and belts', async () => {
-      await page.click('#dk-rail [data-dk="build"]'); await page.waitForSelector('.bs-l');
-      const lines = await page.locator('.bs-l .bs-n').allInnerTexts();
-      assert.deepEqual(lines, ['Iron Ingot', 'Iron Plate'], 'smelting first');
-      const ingot = await page.locator('.bs-l').first().innerText();
-      assert.match(ingot, /× 100%/); assert.match(ingot, /Iron Ore\s+480\/min/); assert.match(ingot, /Mk\.4 belt/);
-    });
-    await step('⑂: how the belt feeds the machines, in words — a manifold, or a balancer as a repeating split; drawn on asking', async () => {
-      await page.locator('.bs-sp').first().click(); await page.waitForSelector('.bs-d .fd-w');
-      const t = await page.locator('.bs-d').first().innerText();
-      assert.match(t, /Iron Ore 480\/min → 16 Smelters, 30\/min each/);
-      assert.match(t, /manifold/);
-      assert.match(t, /2 ways, four times over[\s\S]*1 → 2 → 4 → 8 → 16 belts of 30\/min — one per Smelter/);
-      assert.match(t, /15 splitters/);
-      assert.equal(await page.locator('.bs-d svg').count(), 0, 'no drawing in the side panel');
-      await page.locator('.bs-d .fd-draw').first().click(); await page.waitForSelector('#sp-full.show svg');
-      assert.match(await page.locator('#sp-full-t').innerText(), /Iron Ore 480\/min → 16 × Smelter/);
-      await page.keyboard.press('Escape'); await sleep(200);
-      assert.equal(await page.locator('#sp-full.show').count(), 0);
+    await step('the build guide: each line, its machines, its splits', async () => {
+      const t = await guideText(page);
+      assert.match(t, /Plates[\s\S]*Iron Ingot[^\n]*Smelter/, t.slice(0, 900)); assert.match(t, /Iron Plate[^\n]*Constructor/);
+      assert.match(t, /Splits and manifolds/);
     });
     await step('Analysis: the limit lists the nearest free nodes; Add & solve takes one', async () => {
       await page.click('#dk-rail [data-dk="analysis"]'); await page.waitForSelector('.an-node', { timeout: 20000 });
@@ -1448,20 +1437,15 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       await page.keyboard.press('Control+s'); await sleep(800);
     });
 
-    await step('the save\'s machines on the build sheet: built, and what\'s left everywhere', async () => {
+    await step('the save\'s machines in the build guide: built, and the materials against storage', async () => {
       const plan = (await api('/api/scenarios/plates'));
       const r = await fetch(B + '/api/save-file', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': 'test.sav' }, body: save(3, iron[0].x, iron[0].y) }).then(r => r.json());
       assert.equal(r.built, 3, JSON.stringify(r).slice(0, 200));
       await page.evaluate(d => document.dispatchEvent(new CustomEvent('save-read', { detail: d })), r);
-      await page.click('#dk-rail [data-dk="build"]'); await page.waitForSelector('.bs-l .bs-b');
-      const badge = await page.locator('.bs-l').first().locator('.bs-b').innerText();
-      assert.match(badge, /^3\/\d+$/, badge);
-      assert.match(await page.locator('#bcb').innerText(), /left/);
-      await page.click('#bc-left'); await page.waitForSelector('#sp-full.show');
-      const t = await page.locator('#sp-full-b').innerText();
-      assert.match(t, /Plates[\s\S]*Iron Ingot[\s\S]*3 of \d+ built/);
-      assert.match(t, /Iron Rod/);          // machines are built from rods: needed, and none in storage
-      await page.keyboard.press('Escape');
+      await sleep(800);                     // what it has built, fetched
+      const t = await guideText(page);
+      assert.match(t, /Your save has 3 of its \d+ machines/, t.slice(0, 1200));
+      assert.match(t, /In storage[\s\S]*Iron Rod[^\n]*short/);   // machines are built from rods: needed, and none in storage
       assert.ok(plan.name);
     });
 

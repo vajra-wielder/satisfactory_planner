@@ -10,7 +10,7 @@
  */
 import { SC, RESULT, RECIPES, PROGRESS, keyOf, setResult, resetSC, setAllItems, setRecipes, buildItemDisplay, setExtractors, nextSolveSeq, solveSeq, itemName, fetchBoot, fetchScenarios, fetchScenario, saveScenario, deleteScenario, solveScenario } from './state.js';
 import { toggleSec, addKv, fillUI, readUI, setUnlockedSaver, setUnlockedAlts, renderMachines, updMachBadge, addNode, addFrom, addLeftovers, pickOnMap, spreadShards, minerOf, refreshOutputs, applyCut, onResult, setStorage, shortfalls, KVS, renderKv, syncKv } from './sidebar.js';
-import { openSites, startChain, watchChain, onChain, chainHTML, pinned, pinPlan, unpin, openCompare, openWarn, closeWarn, renderResultsBar, renderBuildCost, toggleBC, setBuildSelf, renderSaved, renderIssues, openAnalysis, closeAnalysis, showAnalysis } from './ui.js';
+import { openSites, startChain, watchChain, onChain, chainHTML, pinned, pinPlan, unpin, openCompare, openWarn, closeWarn, renderResultsBar, setBuildSelf, askBuilt, renderSaved, renderIssues, openAnalysis, closeAnalysis, showAnalysis } from './ui.js';
 import { uploadSave, changesHTML, wireChanges, openUnlockedModal, refreshNewAlts } from './unlocks.js';
 import { initTree, renderTree, showTree, treeShown, partHits, goPart, isSum, splitFor, showSplit } from './goal-tree.js';
 import { evalExpr } from './sidebar.js';
@@ -351,7 +351,6 @@ function handleSolve(e) {
       btn.textContent = '▶ Solve';
       paintDirty();
       renderResultsBar();
-      renderBuildCost();
       initLayout();
       if (AUTO_AGAIN) { AUTO_AGAIN = false; autoSolve(); }
       else autoSave(300);
@@ -422,7 +421,6 @@ function handleReset() {
   _machinesDirty = true;
   fillUI({ skipMachines: true });
   renderResultsBar();
-  renderBuildCost();
   setBadge('btn-issues-count', '');
   renderIssues();
   refreshNewAlts(altsChanged);
@@ -474,7 +472,6 @@ function openScenario(key) {
     showTree(!RESULT?.flows?.length && !resolve);
     updateIssuesBadge(RESULT);
     renderResultsBar();
-    renderBuildCost();
     initLayout();
     if (resolve) handleSolve('open');
   });
@@ -880,10 +877,10 @@ document.getElementById('btn-colorby').addEventListener('click', cycleColorBy);
 
 // The right panel: each tab draws what it shows when it's shown
 initDock();
+askBuilt();                     // what the last save read has built
 onDockTab(tab => {
   if (tab === 'alts') { renderMachinesIfNeeded(); refreshNewAlts(altsChanged); }
   if (tab === 'analysis') showAnalysis();
-  if (tab === 'build') renderBuildCost(true);
   if (tab === 'issues') renderIssues();
 });
 
@@ -896,9 +893,9 @@ window.addEventListener('keydown', e => {
   // [ the left panel (what goes in), ] the right one (review and improve)
   if (e.key === '[' && !mod && !inInput) { toggleSidebar(); return; }
   if (e.key === ']' && !mod && !inInput) { toggleDock(dockTab() || 'analysis'); return; }
-  // 1…4 the right panel's tabs, on the planner with nothing over it
-  // (Ctrl+1…4 belong to the browser's tabs)
-  const tab = !mod && !e.altKey && !inInput && ['analysis', 'alts', 'build', 'issues'][+e.key - 1];
+  // 1…3 the right panel's tabs, on the planner with nothing over it
+  // (Ctrl+1…3 belong to the browser's tabs)
+  const tab = !mod && !e.altKey && !inInput && ['analysis', 'alts', 'issues'][+e.key - 1];
   const clear = !document.querySelector('.show:is(.far, [id$="-modal"], #nav-help, #nav-pal)');
   if (tab && clear) { toggleDock(tab); return; }
   if ((e.key === 't' || e.key === 'T') && !mod && !e.altKey && !inInput && clear) { showTree(!treeShown()); return; }
@@ -969,8 +966,8 @@ Promise.all([fetchBoot()])
         { label: 'Type in a resource by hand (a node, or a fixed rate)', run: () => addNode() },
         { label: 'Analysis', keys: '1', run: () => openDock('analysis') },
         { label: 'Alternates for this factory', keys: '2', run: () => openDock('alts') },
-        { label: 'Build cost', keys: '3', run: () => openDock('build') },
-        { label: 'Issues', keys: '4', run: () => openDock('issues') },
+        { label: 'Issues', keys: '3', run: () => openDock('issues') },
+        { label: 'Build guide: all the work, every factory', run: () => import('./floors.js').then(m => m.openGuide()) },
         { label: 'Goal tree: what your resources can become', keys: 'T', run: () => showTree(true) },
         { label: 'Your factories', keys: 'Ctrl+O', run: openFactories },
         { label: 'Unlocks for every factory (machines, miner, hard drives, a save)', keys: 'Ctrl+U', run: openUnlocks },
@@ -990,7 +987,7 @@ Promise.all([fetchBoot()])
     initBlackboard({ onOpenFactory: key => { if (mayLeave('Open another')) { closeBlackboard(); openScenario(key); } } });
     fillUI({ skipMachines: true });   // skip machines/alts — rendered lazily on first tab open
     updateSummaries();
-    renderBuildCost(); renderIssues();
+    renderIssues();
     showTree(!RESULT?.flows?.length);
     resize();
     draw();
