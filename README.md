@@ -267,10 +267,12 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   filling or emptying and items reaching a belt's end, so each stretch is a
   line, not a step), stage by stage — each block fills only as fast as the
   blocks feeding it come up, and only once their items have come down the
-  belt (its routed length over that belt's speed); what a block can't pass on
+  belt or pipe (its routed length, 1 m at least — nothing is instant — over
+  how fast it moves: a belt's speed; a pipe, its flow full over the 1.327 m³ a
+  metre holds, about 3.8 m/s at 300 m³/min and 7.5 m/s at 600); what a block can't pass on
   backs up into its machines' output slots, a stack each, and a machine whose
   slot is full stops — and every block splits itself so that all of it is at
-  100% within your time: the cheapest split that does (fewest splitters and
+  100% (to 0.1%) within your time: the cheapest split that does (fewest splitters and
   mergers, and no faster belt for a balancer's loop), fed by an exact early
   split — a balancer of 1→2 and 1→3 splitters, and for 5, 7, 10… groups the
   spare outputs looped back through a merger so each group gets exactly its
@@ -315,8 +317,12 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   belts and pipes (with junctions and overpasses), lifts and pumps up from
   it, docks — each with a box to tick, and what the floor takes besides the
   machines. Opens in its own window, a factory a page, to print or keep beside the game
-- Pipes and power: in the start-up, a fluid fills each machine's slot (50 m³)
-  from a pipe manifold that shares evenly. A pipe going up climbs the head
+- Pipes and power: pipes are planned to 90% of what they carry (270 of 300,
+  540 of 600 m³/min). In the start-up, a fluid fills each machine's slots
+  (50 m³ in, 50 m³ out) from a pipe manifold that shares evenly. What a block
+  makes and takes itself (a Blender's sulfuric acid) goes out of each row's
+  end straight back into its own input pipe there — a short tee, not round
+  the block. A pipe going up climbs the head
   lift of what puts it out for free (a refinery, blender or packager, or an
   extractor on the factory's own nodes: 10 m), then gets a pump for each head lift it climbs
   (Mk.1 20 m, Mk.2 50 m), one riser's worth; a block with a fluid input is

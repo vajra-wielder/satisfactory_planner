@@ -39,7 +39,7 @@
  */
 import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics, setResult, fetchScenario } from './state.js';
 import { itemColor, manifoldTree, groupTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
-import { carrier as carrier0, ordered, rname } from './ui.js';
+import { carrier as carrier0, ordered, rname, PIPE_FILL } from './ui.js';
 
 // what carries an item at a rate: asked thousands of times a draw, so remembered
 const CMEMO = new Map();
@@ -179,9 +179,16 @@ export function shape(b) {
   const inAt = Object.fromEntries(ins.map((it, j) => [it, balIns.includes(it) ? tf(-0.5, (balIns.indexOf(it) + 0.5) * bh) : tf(fx(j) + BELT / 2, 0)]));
   const outAt = Object.fromEntries(outs.map((it, j) => [it, tf(colX(j) + BELT / 2, D + 0.5)]));
   const box = rect(0, 0, W, D);
-  return { f, w, l, h, W: box[2], D: box[3], box, machines, lanes, stubs, feeders, collectors, splitters, balancers, feeds,
+  // what it makes and takes itself (a Blender's acid): out of each row's end, teed straight back into its input there
+  const loops = outs.filter(it => ins.includes(it)).map(it => ({ item: it, m: loopM(f, it) }));
+  return { f, w, l, h, W: box[2], D: box[3], box, machines, lanes, stubs, feeders, collectors, splitters, balancers, feeds, loops,
            cols, rows, sizes, bal, balIns, ins, outs, in: inAt, out: outAt, BW,
            w: clocksOf(b), clock: f ? (f.layout?.length ? f.layout.reduce((a, g) => a + g.count * (+g.clock_pct || 100), 0) / f.layout.reduce((a, g) => a + g.count, 0) : +f.clock_pct || 100) : 100 };
+}
+// a row's tee from its output pipe back into its input: across the machine and the pipes between
+function loopM(f, it) {
+  const l = (MACHINE_SIZE[f?.machine] || [8, 8, 8])[1], ins = Object.keys(f?.inputs || {}), outs = Object.keys(f?.outputs || {});
+  return l + 2 * PAD + (ins.length + 2 * Math.max(0, outs.indexOf(it))) * STEP + BELT;
 }
 // How many to a row by itself: as many as fit the floor's width
 function autoCols(f, n, bw = 0, across = null) {
@@ -388,11 +395,9 @@ function factory() {
   // each way: its share of what its maker makes, how much its belts carry, how long items take down it
   // (its routed length over the belt's speed — before it's routed, from where the blocks stand)
   const feeds = links().map(n => {
-    const cr = carrier(n.item, n.rate), m = DIST.get(legKey(n)) ?? guess(n);
-    const v = LOGISTICS.belt_speed_mps?.[cr.tier];
+    const cr = carrier(n.item, n.rate);
     return { to: n.to === 'OUT' ? -1 : idx.get(n.to), item: n.item, from: n.from === 'IN' ? -1 : idx.get(n.from), rate: n.rate,
-             share: n.from === 'IN' ? 0 : n.rate / (made(n.from, n.item) || 1), cap: (cr.cap || Infinity) * (cr.n || 1),
-             delay: cr.fluid || !v ? 0 : Math.round(m / v) };
+             share: n.from === 'IN' ? 0 : n.rate / (made(n.from, n.item) || 1), cap: (cr.cap || Infinity) * (cr.n || 1), delay: travel(n, cr) };
   });
   key += '|' + feeds.map(f => f.delay).join(',');
   if (per.has(key)) return per.get(key);
@@ -426,18 +431,15 @@ function factory() {
   // still late on the finest splits: the time is down the belts. The slowest ways, one at a time, onto
   // the fastest belt you have, until it's in time (or every way is on it)
   const fast = new Set(), specs = () => bs.map(b => spec(b, budget.get(b)));
-  const vBest = LOGISTICS.belt_speed_mps?.[PROGRESS.belt];
   const ls = links();
   // the ways that gain most from it first, in batches of 1, 2, 4… — the fewest that make it
-  if (lim != null && res.t > lim && vBest) {
-    const gain = feeds.map((f, i) => {
-      if (f.delay <= 0 || FLUIDS.has(f.item)) return [i, 0];
-      return [i, f.delay - Math.round((DIST.get(legKey(ls[i])) ?? guess(ls[i])) / vBest)];
-    }).filter(([, g]) => g > 0).sort((a, b) => b[1] - a[1]).map(([i]) => i);
+  if (lim != null && res.t > lim) {
+    const gain = feeds.map((f, i) => [i, f.delay - travel(ls[i], bestBelt(f.item, f.rate))])
+      .filter(([, g]) => g > 1e-9).sort((a, b) => b[1] - a[1]).map(([i]) => i);
     for (let k = 1, done = 0; done < gain.length && res.t > lim; k *= 2) {
       gain.slice(done, done + k).forEach(i => {
         const f = feeds[i], cr = bestBelt(f.item, f.rate);
-        Object.assign(f, { delay: Math.round((DIST.get(legKey(ls[i])) ?? guess(ls[i])) / vBest), cap: cr.cap * cr.n });
+        Object.assign(f, { delay: travel(ls[i], cr), cap: cr.cap * cr.n });
         fast.add(i);
       });
       done += k;
@@ -562,12 +564,21 @@ function shaft(L, sh, p, q, a) {
 const crOf = (key, items, rate, legs) => {
   const it = key.startsWith('sushi:') ? [...items].find(i => !FLUIDS.has(i)) || 'Iron_Plate' : [...items][0];
   const fast = legs && P_FA?.fast?.size && [...legs].some(l => P_FA.fast.has(legKey(l)));
-  return fast && !FLUIDS.has(it) ? bestBelt(it, rate) : carrier(it, rate);
+  return fast ? bestBelt(it, rate) : carrier(it, rate);
 };
-// the fastest belt you have, as many as it takes
+// the fastest belt (or pipe) you have, as many as it takes
 function bestBelt(item, rate) {
-  const t = PROGRESS.belt, cap = TRANSPORT.belts?.[t] || Infinity, n = Math.max(1, Math.ceil(rate / cap - 1e-9));
-  return { label: `${n > 1 ? `${n} × ` : ''}${t.replace('Mk', 'Mk.')} belt${n > 1 ? 's' : ''}`, n, cap, tier: t, fast: true, over: n > 1 };
+  const fluid = FLUIDS.has(item), t = fluid ? PROGRESS.pipe : PROGRESS.belt, cap = (fluid ? TRANSPORT.pipes : TRANSPORT.belts)?.[t] || Infinity;
+  const n = Math.max(1, Math.ceil(rate / (cap * (fluid ? PIPE_FILL : 1)) - 1e-9)), kind = fluid ? 'pipe' : 'belt';
+  return { label: `${n > 1 ? `${n} × ` : ''}${t.replace('Mk', 'Mk.')} ${kind}${n > 1 ? 's' : ''}`, n, cap, tier: t, fluid, fast: true, over: n > 1 };
+}
+// how long items take down a way: its routed length (before it's routed, from where the blocks stand;
+// a metre at least — nothing is instant) over how fast they go: a belt's speed; a pipe, what it carries
+// full over what a metre of it holds
+function travel(n, cr) {
+  const m = Math.max(1, n.from === n.to ? loopM(lineOf(n.from.line), n.item) : DIST.get(legKey(n)) ?? guess(n));
+  const v = cr.fluid ? (cr.cap || 300) / 60 / (LOGISTICS.pipe_m3_per_m || 1.327) : LOGISTICS.belt_speed_mps?.[cr.tier] || 1;
+  return Math.round(m / v * 100) / 100;
 }
 let P_FA = null;                             // the start-up the plan being made is drawn with
 
@@ -591,7 +602,7 @@ function makePlan(route, ripup) {
   const parts = [], lifts = new Map();
   ls.forEach(n => {
     const [p, q] = n.fl;
-    if (!L.floors[p] || !L.floors[q]) return;
+    if (!L.floors[p] || !L.floors[q] || n.from === n.to) return;     // back into itself: teed in at each row's end
     if (p === q) { parts.push({ ...n, floor: p }); return; }
     const ov = L.lift_at?.[`${n.key}|${p}|${q}`];            // where you put it: there, or the nearest free spot to it
     const at = shaft(L, sh, p, q, ov || n.a);
@@ -759,6 +770,7 @@ function partsOf(P, only = null) {        // only: one floor's
     s.collectors.forEach(x => run(crOut(x.item), len(x.r)));
     s.stubs.forEach(x => run(carrier(x.item, 1), Math.abs(x.a[0] - x.b[0]) + Math.abs(x.a[1] - x.b[1])));
     s.feeds.forEach(x => run(carrier(x.item, f.inputs[x.item] / N * ws * x.share), x.m));
+    s.loops.forEach(x => run(crOut(x.item), x.m * s.rows));
     // manifolds: a splitter before each machine but a group's last; the feeder parts at each row after the first
     s.ins.filter(it => !FLUIDS.has(it)).forEach(() => { add('Conveyor_Splitter', s.sizes.reduce((a, g) => a + g - 1, 0) + s.rows - 1); });
     s.outs.filter(it => !FLUIDS.has(it)).forEach(() => { add('Conveyor_Merger', n - 1 + s.rows - 1); });
@@ -1011,7 +1023,8 @@ function guideSection() {
     steps.push(['Machines', bs.map(([b, s]) => box(`<b>${esc(rname(s.f))}</b>: ${b.count} × ${esc(s.f.machine.replace(/_/g, ' '))}, ${s.rows} row${s.rows > 1 ? 's' : ''} of ${s.cols}, at ${Math.round(b.x)}, ${Math.round(b.y)} m${b.rot ? `, turned ${b.rot * 90}°` : ''}`))]);
     steps.push(['Splits and manifolds', bs.flatMap(([b, s]) => [
       ...(s.bal ? s.balIns.map(it => box(`${esc(rname(s.f))} — ${esc(itemName(it))}: split ${sizesTxt(s.sizes).replace(/×/g, ' groups of ')}: ${s.bal.ways.map(v => '1→' + v).join(', then ')} (${s.bal.splitters} splitters${s.bal.loop ? `, a merger looping ${s.bal.loop} back` : ''}), along the lane`)) : []),
-      box(`${esc(rname(s.f))}: a splitter before each machine but each group's last, a merger after each on the way out${b.sushi ? '; a Programmable Splitter sorting the sushi belt, a Smart Splitter (overflow → sink) ending each lane' : ''}`)])]);
+      box(`${esc(rname(s.f))}: a splitter before each machine but each group's last, a merger after each on the way out${b.sushi ? '; a Programmable Splitter sorting the sushi belt, a Smart Splitter (overflow → sink) ending each lane' : ''}`),
+      ...s.loops.map(x => box(`${esc(rname(s.f))} — ${esc(itemName(x.item))}: out of each row's end and straight back into its own input pipe there, ${num(Math.round(x.m))} m a row`))])]);
     const belts = Object.entries(pp.rows).filter(([key]) => key.startsWith('belt:') || key.startsWith('pipe:')).sort((a, b) => a[0].localeCompare(b[0])).map(([key, r]) => box(`${pn(key)}: ${num(r.n)} m`));
     const F = P0.floors[fi], j = F.junctions.filter(x => !FLUIDS.has(x.key));
     const jm = j.filter(x => x.kind === 'merge').length, js = j.length - jm, pl = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;

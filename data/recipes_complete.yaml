@@ -2968,7 +2968,8 @@ transport:
 # with: python supply.py logistics path/to/en-US.json — or load the game's
 # Docs file in the floor planner). belt/pipe: per metre (the recipe per 2 m);
 # lift: per metre of height (rounded up to an even number of metres).
-# belt_speed_mps: how fast items ride each tier; head_m: a pump's head lift.
+# belt_speed_mps: how fast items ride each tier; pipe_m3_per_m: what a metre
+# of pipe holds; head_m: a pump's head lift.
 logistics:
   belt_per_m:
     Mk1: {Iron_Plate: 0.5}
@@ -2989,6 +2990,7 @@ logistics:
     Mk1: {Copper_Sheet: 0.5}
     Mk2: {Copper_Sheet: 1, Plastic: 0.5}
   belt_speed_mps: {Mk1: 1.2, Mk2: 2.4, Mk3: 5.4, Mk4: 9.6, Mk5: 15.6, Mk6: 24}
+  pipe_m3_per_m: 1.327                 # what a metre of pipe holds: a full one moves its flow at flow ÷ this
   parts:
     Conveyor_Splitter: {cost: {Iron_Plate: 2, Cable: 2}, size_m: 4}
     Conveyor_Merger: {cost: {Iron_Plate: 2, Iron_Rod: 2}, size_m: 4}

@@ -586,15 +586,17 @@ const pct = v => `${+(+v).toFixed(2)}%`;
 export const rname = f => (RECIPES[f.recipe_key]?.display || f.display || f.recipe_key).replace(/^Alternate:\s*/i, 'Alt: ');
 
 // The slowest belt (or pipe) that carries a rate, and how many it takes at your best
+export const PIPE_FILL = 0.9;
 export function carrier(item, rate) {
   const fluid = FLUIDS.has(item);
   const tiers = Object.entries((fluid ? TRANSPORT.pipes : TRANSPORT.belts) || {}).sort((a, b) => a[1] - b[1]);
   if (!tiers.length) return { label: '', n: 1, cap: Infinity };
   const best = fluid ? tiers[tiers.length - 1] : (tiers.find(([t]) => t === PROGRESS.belt) || tiers[tiers.length - 1]);
-  const fits = tiers.find(([, c]) => c >= rate - 1e-9 && c <= best[1]);
+  const use = fluid ? PIPE_FILL : 1;                  // a pipe: never planned past 90% full
+  const fits = tiers.find(([, c]) => c * use >= rate - 1e-9 && c <= best[1]);
   const kind = fluid ? 'pipe' : 'belt';
   if (fits) return { label: `${fits[0].replace('Mk', 'Mk.')} ${kind}`, n: 1, cap: fits[1], tier: fits[0], fluid };
-  const n = Math.ceil(rate / best[1] - 1e-9);
+  const n = Math.ceil(rate / (best[1] * use) - 1e-9);
   return { label: `${n} × ${best[0].replace('Mk', 'Mk.')} ${kind}s`, n, cap: best[1], over: true, tier: best[0], fluid };
 }
 

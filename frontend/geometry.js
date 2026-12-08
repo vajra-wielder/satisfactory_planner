@@ -472,6 +472,8 @@ export function simulateFactory(blocks, feeds, { max = 4 * 3600 } = {}) {
 // isn't full takes all it's offered; a full one, what it uses). Done: the last moment any machine
 // runs short; never, if it settles with one still short.
 const FAST = 1e6;                    // a belt with no limit given: as good as instant
+const FULL = 0.999;                  // at 100%: to the planner's 0.1% (a loop of what a block makes itself creeps up to it)
+const NEAR = 0.05;                   // nothing is instant: a belt or pipe between blocks is 1 m at least
 function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
   const B = blocks.map(b => {
     const w = b.w || Array(b.n).fill(1);
@@ -496,8 +498,8 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
   // the belts, in items a second: what each has sent and when (it arrives `delay` later); what waits
   // at its far end (q), at most a belt's worth (qcap: as many as it carries in its run)
   const F = feeds.map((f, i) => {
-    const cap = f.cap != null && isFinite(f.cap) ? f.cap / 60 : FAST;
-    return { ...f, i, delay: f.delay || 0, cap, q: 0, dq: 0, qcap: cap * (f.delay || 0), took: 0, send: 0,
+    const cap = f.cap != null && isFinite(f.cap) ? f.cap / 60 : FAST, delay = f.from >= 0 && f.to >= 0 ? Math.max(f.delay || 0, NEAR) : f.delay || 0;
+    return { ...f, i, delay, cap, q: 0, dq: 0, qcap: cap * delay, took: 0, send: 0,
              hist: [[0, f.from < 0 ? (f.rate || 0) / 60 : 0]], p: 0, at: 0 };
   });
   B.forEach((b, bi) => {
@@ -536,13 +538,13 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
   };
   // what reaches a block's input from a belt: what arrives — or, while items wait at its end, the belt at full speed
   const offer = f => (f.q > 1e-9 ? f.cap : f.at);
-  // a belt backed up end to end (one with no length: never — what isn't taken goes straight back)
+  // a belt backed up end to end
   const jammed = f => f.to >= 0 && f.qcap > 0 && f.q >= f.qcap - 1e-9;
   const snap = (v, hi) => (v < 1e-7 ? 0 : Math.abs(v - hi) < 1e-7 ? hi : Math.max(0, Math.min(hi, v)));
   const capOf = (b, it) => (b.outHold?.[it] ?? 100) * b.n;
   // only what something happened to is worked out again; everything else keeps its rates, and is
   // brought up to the moment only when it's looked at
-  B.forEach(b => { b.t0 = 0; b.next = Infinity; b.dirty = true; b.back = {}; });
+  B.forEach(b => { b.t0 = 0; b.next = Infinity; b.dirty = true; });
   F.forEach(f => { f.t0 = 0; f.nextQ = Infinity; });
   const bring = (b, t) => {
     const h = t - b.t0;
@@ -559,14 +561,9 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
   };
   const evalBlock = (b, bi, t) => {
     bring(b, t);
-    b.dirty = false;                                   // before what it sends: a block that feeds itself is looked at again
+    b.dirty = false;
     for (const x of b.ins) for (const f of x.fs) { bringF(f, t); f.at = arrival(f, t); }
     for (const [, , fs] of b.outF) for (const f of fs) bringF(f, t);
-    // what it hands itself (a Blender's acid back into its own input, no length): what goes round must equal
-    // what comes back — linear between events, so a secant step lands on it
-    const self = (b.self ??= b.ins.flatMap(x => x.fs).filter(f => f.from === bi && f.delay === 0));
-    self.forEach(f => { f.pa = null; });
-    for (let k = 0, conv = false; !conv; k++) {
     const run = b.run;
     // what it makes may go only as fast as its belts take it: a belt backed up to its start, what's taken off it
     const room = b.outF.map(([it, per, fs]) => [it, per, fs.reduce((a, f) => a + (jammed(f) ? Math.min(f.cap, f.took) : f.cap), 0)]);
@@ -608,23 +605,19 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
         f.used = jammed(f) ? f.send : f.at;
         f.dq = f.used - f.took;
         if (f.q <= 1e-9 && f.dq < 0) f.dq = 0;
-        if (f.q >= f.qcap - 1e-9 && f.dq > 0) {
-          // no room on it: a belt with no length hands what isn't taken straight back to its sender
-          if (f.qcap === 0 && f.from >= 0) { const sb = B[f.from]; if (Math.abs((sb.back[x.item] || 0) - f.dq) > 1e-9) { sb.back[x.item] = f.dq; sb.dirty = true; } }
-          f.dq = 0;
-        } else if (f.qcap === 0 && f.from >= 0 && B[f.from].back[x.item]) { B[f.from].back[x.item] = 0; B[f.from].dirty = true; }
+        if (f.q >= f.qcap - 1e-9 && f.dq > 0) f.dq = 0;
         queueNext(f, t);
       });
       if (first == null && x.leaves.some(l => l._b > 1e-9 || l._in >= l.m / 60 - 1e-12)) first = t;
     }
     b.short = false;
-    for (let i = 0; i < b.n; i++) if (run[i] < 1 - 1e-9) b.short = true;
+    for (let i = 0; i < b.n; i++) if (run[i] < FULL) b.short = true;
     if (b.short) b.last = t;
     // what it sends: what it makes, shared out by plan among its belts — one that's full or backed up
     // passes its part to the others (a splitter sends where it can); while its output slot has items in
     // it, as much as the belts take; what they can't, into the slot
     for (const [it, per, fs] of b.outF) {
-      const made = b.w.reduce((a, v, i) => a + run[i] * v, 0) * per / 60 + (b.back[it] || 0);
+      const made = b.w.reduce((a, v, i) => a + run[i] * v, 0) * per / 60;
       const lim = fs.map(f => (jammed(f) ? Math.min(f.cap, f.took) : f.cap)), room2 = lim.reduce((a, v) => a + v, 0);
       const out = b.ob[it] > 1e-9 ? room2 : Math.min(made, room2);
       const send = fs.map(() => 0), wt = fs.map(f => f.share ?? 1 / fs.length);
@@ -641,20 +634,11 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
         f.send = send[j];
         // what goes out of the factory is gone: only a belt to a block keeps what it sent, to arrive later
         if (f.to >= 0 && Math.abs(send[j] - f.hist[f.hist.length - 1][1]) > 1e-9) f.hist.push([t, send[j]]);
-        // with no length, or backed up end to end, what it sends reaches the far end at once
-        if (f.to >= 0 && Math.abs(f.send - was) > 1e-9 && (f.delay === 0 || jammed(f))) B[f.to].dirty = true;
+        // backed up end to end, what it sends reaches the far end at once
+        if (f.to >= 0 && Math.abs(f.send - was) > 1e-9 && jammed(f)) B[f.to].dirty = true;
       });
       b.dob[it] = made - (out - Math.max(0, left));
       if (b.ob[it] <= 1e-9 && b.dob[it] < 0) b.dob[it] = 0;
-    }
-    conv = true;
-    for (const f of self) {
-      const a = f.at, v = f.send;
-      if (Math.abs(v - a) <= 1e-9 || k > 12) continue;
-      const m = f.pa != null && Math.abs(a - f.pa) > 1e-12 ? (v - f.ps) / (a - f.pa) : 0;
-      f.pa = a; f.ps = v; f.at = Math.max(0, Math.min(f.cap, m < 1 - 1e-9 ? a + (v - a) / (1 - m) : v));
-      conv = false;
-    }
     }
     // its next event: a slot full or empty, its output slot full or empty
     let nx = Infinity;
