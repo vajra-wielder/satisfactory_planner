@@ -274,7 +274,8 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   mergers, and no faster belt for a balancer's loop), fed by an exact early
   split — a balancer of 1→2 and 1→3 splitters, and for 5, 7, 10… groups the
   spare outputs looped back through a merger so each group gets exactly its
-  share. A block fed by one that comes up late is split finer to keep pace;
+  share. A block that's late is split finer, and so is what holds it up — the
+  block feeding it whose items come last, and so on up the line;
   when the time is down the belts, the slowest ways go onto your fastest belt
   until it's in time.
   The split is laid out as a tree along the lane: the first splitter (and a
@@ -307,11 +308,13 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   platform), drawn just outside the edge and counted in the parts; by
   default how the Blackboard's route brings it, with the trucks or freight
   cars that route needs
-- Build guide: floor by floor from the ground up, each floor's drawing and
-  its steps in order — foundations, machines, the splits and manifolds,
+- Build guide: all the work — every saved factory, each after the factories
+  that feed it, with what it mines and what it brings in from the others (one
+  with no floors laid out yet is laid out for the guide). Then floor by floor
+  from the ground up, each floor's drawing and its steps in order — foundations, machines, the splits and manifolds,
   belts and pipes (with junctions and overpasses), lifts and pumps up from
   it, docks — each with a box to tick, and what the floor takes besides the
-  machines. Opens in its own window, to print or keep beside the game
+  machines. Opens in its own window, a factory a page, to print or keep beside the game
 - Pipes and power: in the start-up, a fluid fills each machine's slot (50 m³)
   from a pipe manifold that shares evenly. A pipe going up climbs the head
   lift of what puts it out for free (a refinery, blender or packager, or an

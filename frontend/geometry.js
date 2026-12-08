@@ -610,7 +610,7 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
         if (f.q <= 1e-9 && f.dq < 0) f.dq = 0;
         if (f.q >= f.qcap - 1e-9 && f.dq > 0) {
           // no room on it: a belt with no length hands what isn't taken straight back to its sender
-          if (f.qcap === 0 && f.from >= 0) { const sb = B[f.from]; sb.back[x.item] = f.dq; sb.dirty = true; }
+          if (f.qcap === 0 && f.from >= 0) { const sb = B[f.from]; if (Math.abs((sb.back[x.item] || 0) - f.dq) > 1e-9) { sb.back[x.item] = f.dq; sb.dirty = true; } }
           f.dq = 0;
         } else if (f.qcap === 0 && f.from >= 0 && B[f.from].back[x.item]) { B[f.from].back[x.item] = 0; B[f.from].dirty = true; }
         queueNext(f, t);

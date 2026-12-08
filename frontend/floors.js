@@ -37,7 +37,7 @@
  * Saved with the factory (SC.floor_layout): undoable, saved by itself, never
  * re-solved for.
  */
-import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics } from './state.js';
+import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics, setResult, fetchScenario } from './state.js';
 import { itemColor, manifoldTree, groupTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
 import { carrier as carrier0, ordered, rname } from './ui.js';
 
@@ -404,13 +404,21 @@ function factory() {
   };
   const budget = new Map(bs.map(b => [b, lim]));
   let res = null;
-  for (let it = 0; it < 10; it++) {
+  // a late block, and what holds it up: the block feeding it whose items come last, and so on up
+  const ups = bs.map((_, i) => feeds.filter(f => f.to === i && f.from >= 0 && f.from !== i));
+  for (let it = 0; it < 24; it++) {
     res = simulateFactory(bs.map(b => spec(b, budget.get(b))), feeds, { max: lim == null ? 4 * 3600 : lim + 1 });
     if (lim == null || res.t <= lim) break;
+    const late = new Set(), up = i => {
+      if (late.has(i)) return;
+      late.add(i);
+      const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay > (res.done[m.from] || 0) + m.delay ? f : m), null);
+      if (f && res.done[f.from] > 0) up(f.from);
+    };
+    bs.forEach((_, i) => { if (res.done[i] > lim) up(i); });
     let moved = false;
-    bs.forEach((b, i) => {
-      if (!(res.done[i] > lim)) return;
-      const cur = budget.get(b), own = split(b, cur).t, next = Math.max(0, Math.min(cur, isFinite(own) ? own : cur) * 0.5 - 1);
+    late.forEach(i => {
+      const b = bs[i], cur = budget.get(b), own = split(b, cur).t, next = Math.max(0, Math.min(cur, isFinite(own) ? own : cur) * 0.5 - 1);
       if (next < cur - 1e-9) { budget.set(b, next < 2 ? 0 : next); moved = true; }
     });
     if (!moved) break;
@@ -984,10 +992,15 @@ function layoutFrom(ms, L) {
 }
 
 // ── A build guide: floor by floor, in the order you'd build it ──
-function guideHTML() {
+// One factory's part of the guide: what it mines, what it brings in, and floor by floor what to build
+function guideSection() {
   const P0 = plan(), FA = P0.FA, L = P0.L, DK = [...new Set(links().map(n => n.dock).filter(Boolean))];
   const box = t => `<li><span class="ck"></span><span>${t}</span></li>`;
   const pn = k => { const [kind, t] = k.split(':'); return t ? `${{ belt: 'Belt', lift: 'Lift', pipe: 'Pipe' }[kind]} ${t.replace('Mk', 'Mk.')}` : PNAME[k] || k.replace(/_/g, ' '); };
+  const ex = Object.entries(RESULT.extractor_build || {}).map(([m, e]) => box(`${e.count} × ${esc(m.replace(/_/g, ' ').replace(/Mk(\d)/, 'Mk.$1'))}`));
+  const from = (SC.from_factories || []).filter(x => x.factory).map(x => box(`${esc(itemName(x.item))} ${num(x.rate)}/min from ${esc(x.factory)}`));
+  const pre = [['Mining', ex], ['Brought in from your other factories', from]].filter(([, li]) => li.length)
+    .map(([h, li]) => `<h3>${h}</h3><ul>${li.join('')}</ul>`).join('');
   const floors = L.floors.map((flr, fi) => {
     const k = Math.min(6, 680 / (flr.w * FOUND)), X = v => 30 + v * k, Y = v => 30 + v * k;
     const svg = `<svg width="${flr.w * FOUND * k + 70}" height="${flr.d * FOUND * k + 50}">${floorSVG(P0, FA, DK, fi, X, Y, k)}${
@@ -1010,28 +1023,59 @@ function guideHTML() {
     const dk = DK.filter(d => d.floor === fi).map(d => box(`${esc(itemName(d.item))} ${d.side === 'in' ? 'comes in' : 'goes out'} at the ${{ l: 'left', r: 'right', t: 'top', b: 'bottom' }[d.e]} edge, ${num(d.rate)}/min: ${station(d).label}`));
     if (dk.length) steps.push(['Docks', dk]);
     const mats = Object.entries(pp.materials).sort((a, b) => b[1] - a[1]).map(([it, a]) => `${esc(itemName(it))} ${num(a)}`).join(' · ');
-    return `<section><h2>Floor ${fi + 1} <small>${flr.w} × ${flr.d} foundations${P0.heights[fi] ? `, ${Math.round(P0.fh(fi))} m tall` : ''}</small></h2>${svg}
-      ${steps.filter(([, li]) => li.length).map(([h, li], i) => `<h3>${i + 1}. ${h}</h3><ul>${li.join('')}</ul>`).join('')}
+    return `<section><h3>Floor ${fi + 1} <small>${flr.w} × ${flr.d} foundations${P0.heights[fi] ? `, ${Math.round(P0.fh(fi))} m tall` : ''}</small></h3>${svg}
+      ${steps.filter(([, li]) => li.length).map(([h, li], i) => `<h4>${i + 1}. ${h}</h4><ul>${li.join('')}</ul>`).join('')}
       <p class="mat"><b>Besides the machines, this floor takes:</b> ${mats || '—'}</p></section>`;
   });
+  return `<h2>${esc(SC.name || 'Factory')}</h2><p>${L.floors.length} floor${L.floors.length > 1 ? 's' : ''}, from the ground up. From empty, every machine is at 100% after ${secs(FA.t)}.</p>${pre}${floors.join('')}`;
+}
+// Another saved factory, for a moment, in place of the open one: its plan, its floors (laid out
+// for it if it has none yet — not saved), its routed lengths
+function asFactory(d, fn) {
+  const keep = { name: SC.name, floor_layout: SC.floor_layout, from_factories: SC.from_factories, resource_nodes: SC.resource_nodes },
+        res = RESULT, key = BUILT.key, dist = new Map(DIST);
+  try {
+    Object.assign(SC, { name: d.name, floor_layout: d.floor_layout ? structuredClone(d.floor_layout) : null, from_factories: d.from_factories || [], resource_nodes: d.resource_nodes ?? null });
+    setResult(d.result); BUILT.key = d.key; DIST.clear(); GRIDS.clear();
+    if (!layout().blocks.length) autoLay();
+    return fn();
+  } finally {
+    Object.assign(SC, keep); setResult(res); BUILT.key = key; DIST.clear(); dist.forEach((v, k) => DIST.set(k, v)); GRIDS.clear();
+  }
+}
+// The guide to all the work: every saved factory, those that feed others first
+async function guideHTML() {
+  const list = await fetch('/api/scenarios').then(r => r.json()).catch(() => []);
+  const others = await Promise.all((Array.isArray(list) ? list : []).filter(x => x.key && x.key !== BUILT.key).map(x => fetchScenario(x.key)
+    .then(d => ({ key: x.key, name: d.name || x.name, floor_layout: d.floor_layout, from_factories: d.from_factories, resource_nodes: d.resource_nodes,
+                  result: (d._last_solve || d._stale_solve)?.result })).catch(() => null)));
+  const all = [...(RESULT?.flows?.length ? [{ key: BUILT.key, name: SC.name, floor_layout: SC.floor_layout, from_factories: SC.from_factories, resource_nodes: SC.resource_nodes, result: RESULT, self: true }] : []),
+               ...others.filter(Boolean)];
+  // suppliers first: a factory after those it brings things in from
+  const byName = new Map(all.map(f => [f.key, f]).concat(all.map(f => [f.name, f]))), seen = new Set(), order = [];
+  const visit = f => { if (seen.has(f)) return; seen.add(f); (f.from_factories || []).forEach(x => byName.get(x.factory) && visit(byName.get(x.factory))); order.push(f); };
+  all.forEach(visit);
+  const parts = order.map(f => `<section class="fac">${f.self && layout().blocks.length ? guideSection() : f.result?.flows?.length ? asFactory(f, guideSection)
+    : `<h2>${esc(f.name)}</h2><p>Not solved yet: open it once and it solves, then it's in here.</p>`}</section>`);
   const css = [...document.querySelectorAll('style')].map(x => x.textContent).join('\n');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Build guide — ${esc(SC.name || 'factory')}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Build guide</title>
     <style>${css}
     body.guide { background: #fff; color: #111; font: 13px system-ui, sans-serif; padding: 18px; max-width: 900px; margin: auto; overflow: auto; height: auto; }
-    .guide h1 { font-size: 20px; margin: 0 0 4px } .guide h2 { margin: 26px 0 8px; font-size: 17px } .guide h2 small { color: #666; font-weight: 400; font-size: 12px }
-    .guide h3 { font-size: 13.5px; margin: 12px 0 4px } .guide ul { list-style: none; padding: 0; margin: 0 }
+    .guide h1 { font-size: 20px; margin: 0 0 4px } .guide h2 { margin: 34px 0 6px; font-size: 19px; border-bottom: 2px solid #111 } .guide h3 { margin: 22px 0 8px; font-size: 16px }
+    .guide h3 small { color: #666; font-weight: 400; font-size: 12px } .guide h4 { font-size: 13.5px; margin: 12px 0 4px } .guide .fac { break-before: page } .guide .fac:first-of-type { break-before: auto } .guide ul { list-style: none; padding: 0; margin: 0 }
     .guide li { padding: 3px 0; display: flex; gap: 8px; align-items: baseline } .guide .ck { flex: none; width: 11px; height: 11px; border: 1.5px solid #555; border-radius: 2px; display: inline-block }
     .guide svg { background: #0c0e13; border-radius: 6px; max-width: 100% } .guide .mat { color: #333 } .guide section { break-inside: avoid-page }
     .guide .fl-bt, .guide .fl-flab { display: none } .guide .fl-floor.cur { stroke: #2a2f3a; stroke-width: 1 } @media print { .guide .noprint { display: none } }
-    </style></head><body class="guide"><h1>${esc(SC.name || 'Factory')} — build guide</h1>
-    <p>${L.floors.length} floor${L.floors.length > 1 ? 's' : ''}, from the ground up; tick as you go. From empty, every machine is at 100% after ${secs(FA.t)}.
-    <button class="noprint" onclick="print()">Print</button></p>${floors.join('')}</body></html>`;
+    </style></head><body class="guide"><h1>Build guide</h1>
+    <p>All the work: ${order.length} factor${order.length > 1 ? 'ies' : 'y'}, each after those that feed it; tick as you go.
+    <button class="noprint" onclick="print()">Print</button></p>${parts.join('')}</body></html>`;
 }
-export function openGuide() {
+export async function openGuide() {
   const w = window.open('', '_blank');
   if (!w) { alert('Let this page open a window for the guide.'); return; }
-  w.document.write(guideHTML());
-  w.document.close();
+  w.document.write('<p style="font:14px system-ui">Putting the guide together…</p>');
+  const html = await guideHTML();
+  w.document.open(); w.document.write(html); w.document.close();
 }
 
 // ── The window ──
@@ -1053,7 +1097,7 @@ export function openFloors() {
             <button class="bsm" id="fl-auto" title="Place what isn't placed yet: line by line, row after row, a floor after another">Auto-lay the rest</button>
             <button class="bsm act" id="fl-tidy" title="Lay everything out again: a few ways tried, the one with the least belt, crossings, lifts and floors kept (undo puts it back)">Tidy</button>
             <button class="bsm" id="fl-save" title="Lay it out as your save has it: each height a floor, each line's machines a block where they stand, pinned — Tidy then puts what's still to build round them">From your save</button>
-            <button class="bsm" id="fl-guide" title="A build guide: floor by floor, what to build in order, with its parts — to print or keep open">Build guide</button>
+            <button class="bsm" id="fl-guide" title="The build guide to all the work: every factory, suppliers first — mining, what comes in, and floor by floor what to build, with its parts">Build guide</button>
             <button class="bsm" id="fl-clear" title="Take everything off every floor">Clear</button></div>
           <div class="fl-view" id="fl-view"><svg id="fl-svg"></svg><div class="mp-tip" id="fl-tip"></div></div>
         </div>

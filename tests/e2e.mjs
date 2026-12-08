@@ -1550,9 +1550,9 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       if (await page.locator('#fl-tabs button').count() > 3) assert.match(await page.locator('#fl-roomy').innerText(), /\d+ × \d+ holds it on [1-3]/);
       // a build guide: floor by floor, in order, every step to tick
       const [guide] = await Promise.all([page.context().waitForEvent('page'), page.click('#fl-guide')]);
-      await guide.waitForLoadState();
+      await guide.waitForSelector('h3', { timeout: 60000 });       // all the work: every saved factory, put together
       const gt = await guide.locator('body').innerText();
-      assert.match(gt, /build guide[\s\S]*Floor 1[\s\S]*1\. Foundations[\s\S]*2\. Machines[\s\S]*Belts and pipes/, gt.slice(0, 500));
+      assert.match(gt, /Build guide[\s\S]*All the work[\s\S]*Floor 1[\s\S]*1\. Foundations[\s\S]*2\. Machines[\s\S]*Belts and pipes/, gt.slice(0, 500));
       assert.ok(await guide.locator('svg .fl-b').count() > 0, 'each floor drawn');
       await guide.close();
       // saved with the factory, by itself
