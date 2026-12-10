@@ -31,7 +31,7 @@
  * (a crossing needs a lift or an overpass: counted). Between floors a belt
  * rises in a lift where nothing stands in the way on any floor it passes.
  * A block taking several items can have them come on one sushi belt: sorted at
- * the block by a Programmable Splitter, each lane ending in a Smart Splitter
+ * the block by Smart Splitters (an item an output), each lane ending in a Smart Splitter
  * (Overflow → an AWESOME Sink) so one item backing up can't stall the rest.
  *
  * Saved with the factory (SC.floor_layout): undoable, saved by itself, never
@@ -39,7 +39,7 @@
  */
 import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics, setResult, fetchScenario } from './state.js';
 import { itemColor, manifoldTree, feedTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
-import { carrier as carrier0, ordered, rname, PIPE_FILL } from './ui.js';
+import { carrier as carrier0, ordered, rname } from './ui.js';
 
 // what carries an item at a rate: asked thousands of times a draw, so remembered
 const CMEMO = new Map();
@@ -415,7 +415,7 @@ let DRAG = false;
 function factory() {
   if (FROZEN) return FROZEN;
   const L = layout(), bs = L.blocks.filter(b => lineOf(b.line)), lim = L.fill_limit > 0 ? L.fill_limit : null;
-  if (!RESULT || !bs.length) return { t: 0, done: new Map(), budget: new Map(), fastest: false, fast: new Set(), seeds: [] };
+  if (!RESULT || !bs.length) return { t: 0, done: new Map(), budget: new Map(), fastest: false, seeds: [], prio: [], over: [], dist: [], limits: new Map() };
   let key = [lim, ...bs.map(b => `${b.id}:${b.line}:${b.count}:${b.sushi ? 1 : 0}:${b.floor}:${clockSig(b)}`)].join('|');
   const per = FMEMO.get(RESULT) || new Map();
   FMEMO.set(RESULT, per);
@@ -427,6 +427,76 @@ function factory() {
     return { to: n.to === 'OUT' ? -1 : idx.get(n.to), item: n.item, from: n.from === 'IN' ? -1 : idx.get(n.from), rate: n.rate,
              share: n.from === 'IN' ? 0 : n.rate / (made(n.from, n.item) || 1), cap: (cr.cap || Infinity) * (cr.n || 1), delay: travel(n, cr) };
   });
+  // a dedicated line (all it makes of this goes here) merged with a shared one — an overflow, an import:
+  // a priority merger, the dedicated line first, so it's used up and never held back
+  const prio = [], over = [], ls0 = links();
+  const ded = f => f.from >= 0 && feeds.filter(g => g.from === f.from && g.item === f.item && g.to >= 0).length === 1;
+  bs.forEach((b, i) => Object.keys(lineOf(b.line).inputs || {}).forEach(it => {
+    const fs = feeds.filter(f => f.to === i && f.item === it && f.from !== i);
+    if (FLUIDS.has(it) || fs.length < 2 || !fs.some(ded) || fs.every(ded)) return;
+    fs.forEach(f => { if (ded(f)) f.priority = true; });
+    const nm = f => (f.from < 0 ? 'what comes in' : rname(lineOf(bs[f.from].line)));
+    prio.push({ b, item: it, first: fs.filter(f => f.priority).map(nm).join(' and '), rest: fs.filter(f => !f.priority).map(nm).join(' and ') });
+  }));
+  // a block's output to several blocks here: to blocks taking alike, a load balancer (an even split, exact);
+  // else a chain of Smart Splitters, each block taking all it can and its overflow going on — the block
+  // with the longest way downstream first. Split evenly instead, the one taking more would wait on the
+  // other's stacks filling from a trickle
+  const dist = [];
+  bs.forEach((b, i) => Object.keys(lineOf(b.line).outputs || {}).forEach(it => {
+    const fs = feeds.filter(f => f.from === i && f.item === it && f.to >= 0 && f.to !== i);
+    if (fs.length < 2) return;
+    const tot = fs.reduce((a, f) => a + f.rate, 0);
+    // a pipe: a valve on each branch but the biggest, set to its share — it takes that and no more, the
+    // biggest the rest: exact
+    if (FLUIDS.has(it)) {
+      const big = fs.reduce((m, f) => (f.rate > m.rate ? f : m), fs[0]);
+      fs.forEach(f => { if (f !== big) f.cap = f.rate; });
+      dist.push({ b, item: it, kind: 'valve', to: fs.map(f => bs[f.to]), valves: fs.map(f => (f === big ? null : f.rate)) });
+      return;
+    }
+    // a belt's own limit does the splitting: a branch taking exactly what a lower tier carries goes on that
+    // tier (it takes no more), the rest split evenly — exact when those taking the rest take alike
+    if (!FLUIDS.has(it)) {
+      const tiers = Object.entries(TRANSPORT.belts || {}), top = carrier(it, 1).cap;
+      const capOf = f => tiers.find(([, c]) => c < top - 1e-9 && Math.abs(c - f.rate) < 1e-6)?.[0];
+      const capped = fs.filter(capOf), rest = fs.filter(f => !capOf(f));
+      if (capped.length && rest.length && rest.every(f => Math.abs(f.rate - rest[0].rate) < 1e-6)) {
+        // an even split, the capped ones held to their belts: each gets its own?
+        let left = tot, open = [...fs];
+        const got = new Map();
+        while (open.length) {
+          const per = left / open.length, full = open.filter(f => capOf(f) && f.rate <= per + 1e-9);
+          if (!full.length) { open.forEach(f => got.set(f, per)); break; }
+          full.forEach(f => { got.set(f, f.rate); left -= f.rate; });
+          open = open.filter(f => !full.includes(f));
+        }
+        if (fs.every(f => Math.abs(got.get(f) - f.rate) < 1e-6)) {
+          capped.forEach(f => { const t = capOf(f); f.tier = t; f.cap = TRANSPORT.belts[t]; f.delay = travel(ls0[feeds.indexOf(f)], { tier: t, cap: f.cap, fluid: false }); });
+          dist.push({ b, item: it, kind: 'limit', to: fs.map(f => bs[f.to]), tiers: fs.map(f => f.tier || null), legs: capped.map(f => [legKey(ls0[feeds.indexOf(f)]), f.tier]) });
+          return;
+        }
+      }
+    }
+    // shares in whole outputs of a balancer of k (up to 48): a ratio balancer — each exactly its share
+    let k = 0;
+    for (let m = fs.length; m <= 48 && !k; m++) if (fs.every(f => { const v = f.rate / tot * m; return v >= 1 - 1e-9 && Math.abs(v - Math.round(v)) < 1e-6 * m; })) k = m;
+    if (k) {
+      fs.forEach(f => { f.weight = Math.round(f.rate / tot * k); });
+      dist.push({ b, item: it, kind: 'balance', k, to: fs.map(f => bs[f.to]), n: fs.map(f => f.weight) });
+      return;
+    }
+    // the chain: the one that fills soonest first (its stacks over what's left over while it fills) — it takes
+    // it all till full, then passes everything on
+    const fillT = f => (bs[f.to].count * (STACKS[it] || 100) + f.rate / 60 * f.delay) / Math.max(1e-9, tot - f.rate);
+    [...fs].sort((x, y) => fillT(x) - fillT(y)).forEach((f, r) => { f.rank = r; });
+    dist.push({ b, item: it, kind: 'chain', to: [...fs].sort((x, y) => x.rank - y.rank).map(f => bs[f.to]) });
+  }));
+  // a block's output going to blocks here and out of the factory: out gets only the overflow (a Smart Splitter)
+  bs.forEach((b, i) => Object.keys(lineOf(b.line).outputs || {}).forEach(it => {
+    const fs = feeds.filter(f => f.from === i && f.item === it);
+    if (!FLUIDS.has(it) && fs.some(f => f.to >= 0) && fs.some(f => f.to < 0)) over.push({ b, item: it });
+  }));
   key += '|' + feeds.map(f => f.delay).join(',');
   if (per.has(key)) return per.get(key);
   const nWays = feeds.length;
@@ -439,6 +509,7 @@ function factory() {
   };
   const budget = new Map(bs.map(b => [b, lim]));
   let res = null;
+  let never = false;                          // not even on its finest splits: no split or belt makes it
   const sim = max => simulateFactory(bs.map(b => spec(b, budget.get(b))), feeds, { max });
   // a loop with nothing coming in from outside (canisters round packagers): from empty nothing would ever
   // go round it. It starts primed — each machine on it with a stack of what goes round, its belts carrying
@@ -469,7 +540,7 @@ function factory() {
     // late: on its finest splits, does it ever come up? If not, no split or belt makes it — it's said so
     if (it === 0) {
       bs.forEach(b => budget.set(b, 0));
-      if (!isFinite(sim(4 * 3600).t)) { bs.forEach(b => budget.set(b, lim)); res = sim(4 * 3600); break; }
+      if (!isFinite(sim(4 * 3600).t)) { bs.forEach(b => budget.set(b, lim)); res = sim(4 * 3600); never = true; break; }
       bs.forEach(b => budget.set(b, lim));
     }
     const late = new Set(), up = i => {
@@ -486,27 +557,10 @@ function factory() {
     });
     if (!moved) break;
   }
-  // still late on the finest splits: the time is down the belts. The slowest ways, one at a time, onto
-  // the fastest belt you have, until it's in time (or every way is on it)
-  const fast = new Set(), specs = () => bs.map(b => spec(b, budget.get(b)));
-  const ls = links();
-  // the ways that gain most from it first, in batches of 1, 2, 4… — the fewest that make it
-  if (lim != null && res.t > lim && isFinite(res.t)) {
-    const gain = feeds.slice(0, nWays).map((f, i) => [i, f.delay - travel(ls[i], bestBelt(f.item, f.rate))])
-      .filter(([, g]) => g > 1e-9).sort((a, b) => b[1] - a[1]).map(([i]) => i);
-    for (let k = 1, done = 0; done < gain.length && res.t > lim; k *= 2) {
-      gain.slice(done, done + k).forEach(i => {
-        const f = feeds[i], cr = bestBelt(f.item, f.rate);
-        Object.assign(f, { delay: travel(ls[i], cr), cap: cr.cap * cr.n });
-        fast.add(i);
-      });
-      done += k;
-      res = simulateFactory(specs(), feeds, { max: lim + 1 });
-    }
-  }
+  const specs = () => bs.map(b => spec(b, budget.get(b)));
   if (!isFinite(res.t)) res = simulateFactory(specs(), feeds, { max: 4 * 3600 });
-  const out = { t: res.t, done: new Map(bs.map((b, i) => [b, res.done[i]])), budget, fastest: lim != null && isFinite(res.t) && res.t > lim, seeds,
-                fast: new Set([...fast].map(i => legKey(ls[i]))) };
+  const out = { t: res.t, done: new Map(bs.map((b, i) => [b, res.done[i]])), budget, fastest: lim != null && isFinite(res.t) && res.t > lim, seeds, prio, over, dist,
+                limits: new Map(dist.flatMap(x => x.legs || [])) };
   if (per.size > 50) per.clear();
   per.set(key, out);
   return out;
@@ -624,19 +678,18 @@ function shaft(L, sh, p, q, a) {
   }
   return a;
 }
-// what a belt of these items at this rate takes (a sushi belt: belts, as one); a way put on the
-// fastest belt to come up in time: that one
+// what a belt of these items at this rate takes (a sushi belt: belts, as one): your highest tier, or a
+// lower one where its limit does the splitting
 const crOf = (key, items, rate, legs) => {
   const it = key.startsWith('sushi:') ? [...items].find(i => !FLUIDS.has(i)) || 'Iron_Plate' : [...items][0];
-  const fast = legs && P_FA?.fast?.size && [...legs].some(l => P_FA.fast.has(legKey(l)));
-  return fast ? bestBelt(it, rate) : carrier(it, rate);
+  // a branch whose belt does the splitting: on that tier
+  const lim = legs && P_FA?.limits?.size && [...legs].map(l => P_FA.limits.get(legKey(l)));
+  if (lim && lim.length && lim.every(t => t && t === lim[0])) {
+    const cap = TRANSPORT.belts[lim[0]];
+    return { label: `${lim[0].replace('Mk', 'Mk.')} belt`, n: 1, cap, tier: lim[0], fluid: false, limit: true };
+  }
+  return carrier(it, rate);
 };
-// the fastest belt (or pipe) you have, as many as it takes
-function bestBelt(item, rate) {
-  const fluid = FLUIDS.has(item), t = fluid ? PROGRESS.pipe : PROGRESS.belt, cap = (fluid ? TRANSPORT.pipes : TRANSPORT.belts)?.[t] || Infinity;
-  const n = Math.max(1, Math.ceil(rate / (cap * (fluid ? PIPE_FILL : 1)) - 1e-9)), kind = fluid ? 'pipe' : 'belt';
-  return { label: `${n > 1 ? `${n} × ` : ''}${t.replace('Mk', 'Mk.')} ${kind}${n > 1 ? 's' : ''}`, n, cap, tier: t, fluid, fast: true, over: n > 1 };
-}
 // how long items take down a way: its routed length (before it's routed, from where the blocks stand;
 // a metre at least — nothing is instant) over how fast they go: a belt's speed; a pipe, what it carries
 // full over what a metre of it holds
@@ -843,7 +896,9 @@ function partsOf(P, only = null) {        // only: one floor's
     s.outs.forEach(it => { add(mg(it), n - 1 + s.rows - 1); });
     if (s.bal) s.balIns.forEach(it => { add(sp(it), s.bal.splitters); add(mg(it), s.bal.mergers); });
     const solids = s.ins.filter(it => !FLUIDS.has(it));
-    if (b.sushi && solids.length > 1) { add('Programmable_Splitter'); add('Smart_Splitter', solids.length); }
+    // a sushi belt sorted by Smart Splitters, an item an output (two off each, the rest on through its middle;
+    // the last takes three), each lane ending in one (its overflow to a sink)
+    if (b.sushi && solids.length > 1) add('Smart_Splitter', sorters(solids.length) + solids.length);
   });
   // between blocks: the runs, the ends to the ports, where belts join and part; lifts and their pumps
   P.floors.forEach((F, fi) => {
@@ -851,6 +906,19 @@ function partsOf(P, only = null) {        // only: one floor's
     F.runs.forEach(r => run(r.cr, r.end - r.start + 1));
     F.ends.forEach(e => run(carrier(e.item, 1), Math.abs(e.pts[0][0] - e.pts[1][0]) + Math.abs(e.pts[0][1] - e.pts[1][1])));
     F.junctions.forEach(j => add(FLUIDS.has(j.key) ? 'Pipeline_Junction_Cross' : j.kind === 'merge' ? 'Conveyor_Merger' : 'Conveyor_Splitter'));
+    (P.FA?.prio || []).forEach(x => { if (x.b.floor === fi) add('Priority_Merger'); });
+    (P.FA?.over || []).forEach(x => { if (x.b.floor === fi) add('Smart_Splitter'); });
+    (P.FA?.dist || []).forEach(x => {
+      if (x.b.floor !== fi) return;
+      if (x.kind === 'valve') { add('Valve', x.valves.filter(v => v != null).length); return; }
+      if (FLUIDS.has(x.item)) return;
+      const k = x.to.length;
+      // the plain splitters where its belts part, counted with the routes: the chain's are Smart Splitters,
+      // a balancer for more than 2 or 3 takes its tree
+      if (x.kind === 'limit') return;            // plain splitters where the belts part: counted with the routes
+      if (x.kind === 'chain') { add('Smart_Splitter', k - 1); count.Conveyor_Splitter = Math.max(0, (count.Conveyor_Splitter || 0) - (k - 1)); }
+      else { const bl = balancer(x.k); add('Conveyor_Splitter', Math.max(0, bl.splitters - (k - 1))); add('Conveyor_Merger', bl.mergers + x.n.reduce((a, v) => a + v - 1, 0)); }
+    });
     F.crossings.forEach(x => run(x.cr, 8, true));           // an overpass: up 4 m and down again
   });
   // a lift costs by its height, rounded up to an even number of metres
@@ -1112,7 +1180,17 @@ function guideSection() {
     steps.push(['Machines', bs.map(([b, s]) => box(`<b>${esc(rname(s.f))}</b>: ${b.count} × ${esc(s.f.machine.replace(/_/g, ' '))}, ${s.rows} row${s.rows > 1 ? 's' : ''} of ${s.cols}, at ${Math.round(b.x)}, ${Math.round(b.y)} m${b.rot ? `, turned ${b.rot * 90}°` : ''}`))]);
     steps.push(['Splits and manifolds', bs.flatMap(([b, s]) => [
       ...(s.bal ? s.balIns.map(it => box(`${esc(rname(s.f))} — ${esc(itemName(it))}: split ${sizesTxt(s.sizes).replace(/×/g, ' groups of ')}: ${s.bal.ways.map(v => '1→' + v).join(', then ')} (${s.bal.splitters} ${FLUIDS.has(it) ? 'junctions' : 'splitters'}${s.bal.loop ? `, a ${FLUIDS.has(it) ? 'junction' : 'merger'} looping ${s.bal.loop} back` : ''}), along the ${FLUIDS.has(it) ? 'pipe' : 'lane'}`)) : []),
-      box(`${esc(rname(s.f))}: a splitter before each machine but each group's last, a merger after each on the way out${s.ins.concat(s.outs).some(it => FLUIDS.has(it)) ? ' (on a pipe, a junction for each)' : ''}${b.sushi ? '; a Programmable Splitter sorting the sushi belt, a Smart Splitter (overflow → sink) ending each lane' : ''}`),
+      box(`${esc(rname(s.f))}: a splitter before each machine but each group's last, a merger after each on the way out${s.ins.concat(s.outs).some(it => FLUIDS.has(it)) ? ' (on a pipe, a junction for each)' : ''}${b.sushi ? `; ${sorters(s.ins.filter(it => !FLUIDS.has(it)).length)} Smart Splitter${sorters(s.ins.filter(it => !FLUIDS.has(it)).length) > 1 ? 's' : ''} sorting the sushi belt (an item an output), a Smart Splitter (overflow → sink) ending each lane` : ''}`),
+      // a dedicated line merged with a shared one: a priority merger, so the dedicated line is used up first
+      ...(FA.prio || []).filter(x => x.b === b).map(x => box(`${esc(rname(s.f))} — ${esc(itemName(x.item))}: a <b>priority merger</b>, ${esc(x.first)} into its priority input — used up first, never held back by ${esc(x.rest)}`)),
+      // between blocks: a load balancer, or a chain of Smart Splitters, overflow on
+      ...(FA.dist || []).filter(x => x.b === b).map(x => box(`${esc(rname(s.f))} — ${esc(itemName(x.item))} out to ${x.to.length} blocks: ${x.kind === 'balance'
+        ? `a <b>load balancer</b>, 1→${x.k}${balancer(x.k).loop ? ` (${balancer(x.k).ways.map(v => '1→' + v).join(', ')}, ${balancer(x.k).loop} spare output${balancer(x.k).loop > 1 ? 's' : ''} merged back in)` : ` (${balancer(x.k).ways.map(v => '1→' + v).join(', then ')})`}: ${x.to.map((o, j) => `${x.n[j]} output${x.n[j] > 1 ? 's' : ''} merged to ${esc(rname(lineOf(o.line)))}`).join(', ')} — each exactly its share`
+        : x.kind === 'valve' ? `pipe junctions, ${x.to.map((o, j) => x.valves[j] != null ? `a <b>valve</b> on the branch to ${esc(rname(lineOf(o.line)))} set to ${num(x.valves[j])} m³/min` : null).filter(Boolean).join(', ')}; the rest to ${x.to.filter((_, j) => x.valves[j] == null).map(o => esc(rname(lineOf(o.line)))).join('')}`
+        : x.kind === 'limit' ? `plain splitters, ${x.to.map((o, j) => x.tiers[j] ? `${esc(rname(lineOf(o.line)))} on a ${x.tiers[j].replace('Mk', 'Mk.')} belt (it takes no more than that carries)` : null).filter(Boolean).join(', ')}, the rest split evenly to ${x.to.filter((_, j) => !x.tiers[j]).map(o => esc(rname(lineOf(o.line)))).join(' and ')}`
+        : `<b>Smart Splitters</b> in a chain — ${x.to.map(o => esc(rname(lineOf(o.line)))).join(', then its overflow to ')}`}`)),
+      // a block's output partly leaving the factory: a Smart Splitter, its overflow out
+      ...(FA.over || []).filter(x => x.b === b).map(x => box(`${esc(rname(s.f))} — ${esc(itemName(x.item))}: a <b>Smart Splitter</b> on the way out — to the blocks here first, its overflow out of the factory`)),
       // mixed clocks: the fastest first along the lane and the pipe — they fill first, the rest goes on
       ...(new Set(clocksOf(b).map(v => v.toFixed(4))).size > 1 ? [box(`${esc(rname(s.f))}: the fastest machines first along the lane and the pipe, ahead of any split (${[...clocksOf(b).reduce((m, v) => m.set(v.toFixed(4), (m.get(v.toFixed(4)) || 0) + 1), new Map())].map(([v, n]) => `${n} at ${num(Math.round(+v * s.clock * 10) / 10)}%`).join(', then ')})`)] : []),
       ...s.loops.map(x => box(`${esc(rname(s.f))} — ${esc(itemName(x.item))}: out of each row's end and straight back into its own input pipe there, ${num(Math.round(x.m))} m a row`))])]);
@@ -1378,15 +1456,16 @@ function draw() {
     about ${Math.round(Math.max(0, H))} m tall · ${Math.round(metres)} m of belt, ${P.lifts.length} lift${P.lifts.length === 1 ? '' : 's'}
     ${crossings ? `· ${crossings} crossing${crossings > 1 ? 's' : ''}` : ''}${pumps ? ` · ${pumps} pump${pumps > 1 ? 's' : ''}` : ''} · ${num(Math.round(flMW))} MW
     · from empty, ${isFinite(FA.t) ? 'all at 100% after' : `<span class="n-warn">never all at 100%:</span> ${esc([...FA.done].filter(([, d]) => !isFinite(d)).map(([b]) => rname(lineOf(b.line))).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join(', '))} stay short —`} <b class="${FA.fastest ? 'n-warn' : ''}">${isFinite(FA.t) ? secs(FA.t) : ''}</b>${
-      FA.seeds?.length ? ` (its ${FA.seeds.map(x => `${esc(itemName(x.item))} loop primed with ${num(x.n)}`).join(', ')})` : ''}${FA.fastest ? ' — as soon as it can be: every block on its finest split, every way on your fastest belt' : ''}${splits ? ` (${splits} block${splits > 1 ? 's' : ''} split early${FA.fast.size ? `, ${FA.fast.size} way${FA.fast.size > 1 ? 's' : ''} on ${PROGRESS.belt.replace('Mk', 'Mk.')} belts` : ''})` : ''}
+      FA.seeds?.length ? ` (its ${FA.seeds.map(x => `${esc(itemName(x.item))} loop primed with ${num(x.n)}`).join(', ')})` : ''}${FA.fastest ? ' — as soon as it can be: every block on its finest split' : ''}${splits ? ` (${splits} block${splits > 1 ? 's' : ''} split early)` : ''}
     ${missing ? `· <span class="n-warn">${missing} machine${missing > 1 ? 's' : ''} not placed</span>` : ''}${(r => (r ? ` · <span class="n-warn">${L.floors.length} floors of ${fl.w} × ${fl.d}</span> <button class="bsm act" id="fl-roomy" data-s="${r.S}" title="Every floor ${r.S} × ${r.S} foundations, laid out again (undo puts it back)">${r.S} × ${r.S} holds it on ${r.floors}</button>` : ''))(DRAG ? null : roomier())}${P.bad.size ? ` · <span class="n-warn">${P.bad.size} block${P.bad.size > 1 ? 's' : ''} off the floor or overlapping</span>` : ''}`;
   inspector();
 }
 
 // Nothing picked: what the whole layout takes to build, besides the machines
-const PNAME = { Conveyor_Splitter: 'Splitters', Conveyor_Merger: 'Mergers', Smart_Splitter: 'Smart Splitters', Programmable_Splitter: 'Programmable Splitters',
+const sorters = k => Math.max(1, Math.ceil((k - 1) / 2));
+const PNAME = { Conveyor_Splitter: 'Splitters', Conveyor_Merger: 'Mergers', Priority_Merger: 'Priority Mergers', Smart_Splitter: 'Smart Splitters', Programmable_Splitter: 'Programmable Splitters',
   Pipeline_Pump_Mk1: 'Pipeline Pumps Mk.1', Pipeline_Pump_Mk2: 'Pipeline Pumps Mk.2', Train_Station: 'Train Stations', Freight_Platform: 'Freight Platforms',
-  Fluid_Freight_Platform: 'Fluid Freight Platforms', Truck_Station: 'Truck Stations', Foundation: 'Foundations (8 × 8 m)', Fluid_Buffer: 'Fluid Buffers', Pipeline_Junction_Cross: 'Pipeline Junctions' };
+  Fluid_Freight_Platform: 'Fluid Freight Platforms', Truck_Station: 'Truck Stations', Foundation: 'Foundations (8 × 8 m)', Fluid_Buffer: 'Fluid Buffers', Pipeline_Junction_Cross: 'Pipeline Junctions', Valve: 'Valves' };
 function partsHTML() {
   if (!P?.parts || !P.sh.size) return '';
   const L = layout(), { rows } = P.parts, done = L.done || {};
@@ -1458,8 +1537,8 @@ function inspector() {
   const solids = s.ins.filter(it => !FLUIDS.has(it)), tot = solids.reduce((a, it) => a + f.inputs[it] / N * wsum(SEL), 0), crT = solids.length ? carrier(solids[0], tot) : null;
   const sushiHTML = solids.length < 2 ? '' : crT.n === 1
     ? `<div class="fl-mf"><b>Sushi or dedicated?</b> Its ${solids.length} items together are ${num(tot)}/min — one ${crT.label}.
-        ${SEL.sushi ? 'On one sushi belt: at the block a <b>Programmable Splitter</b> sorts each item onto its lane; end each lane with a <b>Smart Splitter</b> (Overflow → an AWESOME Sink) so one item backing up can\'t stall the belt.'
-          : 'One sushi belt would do — fewer belts to bring, sorted at the block by a Programmable Splitter. Dedicated belts never jam on a mix.'}
+        ${SEL.sushi ? `On one sushi belt: at the block <b>${sorters(solids.length)} Smart Splitter${sorters(solids.length) > 1 ? 's' : ''}</b> sort each item onto its lane (an item an output — a Programmable Splitter only where one output must take several); end each lane with a <b>Smart Splitter</b> (Overflow → an AWESOME Sink) so one item backing up can't stall the belt.`
+          : 'One sushi belt would do — fewer belts to bring, sorted at the block by Smart Splitters. Dedicated belts never jam on a mix.'}
         <label class="fl-in"><input type="checkbox" id="fl-sushi" ${SEL.sushi ? 'checked' : ''}/> Sushi belt in</label></div>`
     : `<div class="fl-mf"><b>Dedicated belts</b>: its items together are ${num(tot)}/min, more than one belt — a belt each.</div>`;
   el.innerHTML = `<div class="n-sent-t" style="margin-top:12px">${esc(rname(f))}</div>
@@ -1661,7 +1740,7 @@ function wire(m) {
     const n = r ? (([fi, i]) => P.floors[+fi]?.runs[+i])(r.dataset.r.split(':')) : P.lifts[+l.dataset.l];
     if (!n) return;
     const items = [...n.items].map(itemName).map(esc).join(' + '), ways = [...new Set([...n.legs].map(g => `${who(g.from)} → ${who(g.to)}`))];
-    tip.innerHTML = `<b>${n.key.startsWith('sushi:') ? `Sushi: ${items}` : items} ${num(n.rate)}/min</b><br>${n.cr.label}${n.cr.fast ? ' (faster, to come up in time)' : ''}${
+    tip.innerHTML = `<b>${n.key.startsWith('sushi:') ? `Sushi: ${items}` : items} ${num(n.rate)}/min</b><br>${n.cr.label}${n.cr.limit ? ' (its limit does the splitting)' : ''}${
       r ? ` · ${n.end - n.start + 1} m` : `<br><span>a ${n.cr.fluid ? 'pipe' : 'lift'}, floor ${n.from + 1} → ${n.to + 1}, ${num(Math.round(n.rise))} m${n.pumps ? ` · ${n.pumps} pump${n.pumps > 1 ? 's' : ''}` : ''}</span>`}<br><span>${ways.slice(0, 4).join('<br>')}${ways.length > 4 ? `<br>+${ways.length - 4} more` : ''}</span>`;
     const vr = view.getBoundingClientRect();
     tip.style.display = 'block'; tip.style.left = `${e.clientX - vr.left + view.scrollLeft + 12}px`; tip.style.top = `${e.clientY - vr.top + view.scrollTop + 12}px`;

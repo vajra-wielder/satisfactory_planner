@@ -575,11 +575,11 @@ LOGI_RECIPES = {
     **{f"belt:Mk{i}": f"Recipe_ConveyorBeltMk{i}_C" for i in range(1, 7)},
     **{f"lift:Mk{i}": f"Recipe_ConveyorLiftMk{i}_C" for i in range(1, 7)},
     "pipe:Mk1": "Recipe_Pipeline_C", "pipe:Mk2": "Recipe_PipelineMK2_C",
-    "Conveyor_Splitter": "Recipe_ConveyorAttachmentSplitter_C", "Conveyor_Merger": "Recipe_ConveyorAttachmentMerger_C",
+    "Conveyor_Splitter": "Recipe_ConveyorAttachmentSplitter_C", "Conveyor_Merger": "Recipe_ConveyorAttachmentMerger_C", "Priority_Merger": "Recipe_ConveyorAttachmentMergerPriority_C",
     "Smart_Splitter": "Recipe_ConveyorAttachmentSplitterSmart_C",
     "Programmable_Splitter": "Recipe_ConveyorAttachmentSplitterProgrammable_C",
     "Pipeline_Pump_Mk1": "Recipe_PipelinePump_C", "Pipeline_Pump_Mk2": "Recipe_PipelinePumpMK2_C",
-    "Fluid_Buffer": "Recipe_PipeStorageTank_C", "Pipeline_Junction_Cross": "Recipe_PipelineJunction_Cross_C", "Foundation": "Recipe_Foundation_8x1_01_C",
+    "Fluid_Buffer": "Recipe_PipeStorageTank_C", "Pipeline_Junction_Cross": "Recipe_PipelineJunction_Cross_C", "Valve": "Recipe_Valve_C", "Foundation": "Recipe_Foundation_8x1_01_C",
     "Train_Station": "Recipe_TrainStation_C", "Freight_Platform": "Recipe_TrainDockingStation_C",
     "Fluid_Freight_Platform": "Recipe_TrainDockingStationLiquid_C", "Truck_Station": "Recipe_TruckStation_C",
 }

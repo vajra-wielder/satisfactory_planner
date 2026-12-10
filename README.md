@@ -277,9 +277,13 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   split — a balancer of 1→2 and 1→3 splitters, and for 5, 7, 10… groups the
   spare outputs looped back through a merger so each group gets exactly its
   share. A block that's late is split finer, and so is what holds it up — the
-  block feeding it whose items come last, and so on up the line;
-  when the time is down the belts, the slowest ways go onto your fastest belt
-  until it's in time.
+  block feeding it whose items come last, and so on up the line. Every belt
+  and pipe is your highest tier — a lower one only where its limit does the
+  splitting (a branch taking exactly what a Mk.1 carries, on a Mk.1: it takes
+  its 60, the rest splits evenly). Between blocks: taking alike, a load
+  balancer; in whole shares of up to 48, a ratio balancer (250 and 150: 1→8,
+  five outputs merged to one, three to the other); else Smart Splitters in a
+  chain, each block's overflow on to the next.
   The split is laid out as a tree along the lane: the first splitter (and a
   loop's merger) at the lane's start, each further one at the start of the
   groups it serves, short belts overhead between them — far less belt than a
@@ -289,8 +293,16 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   how long until every machine anywhere runs at 100%
 - Sushi or dedicated: when a block's solid inputs fit one belt together, it
   says so — tick Sushi belt in and they come on one belt, sorted at the block
-  by a Programmable Splitter, each lane ending in a Smart Splitter's overflow
-  to a sink so a stray item never jams it
+  by Smart Splitters (an item an output: a Programmable Splitter only where
+  one output must take several), each lane ending in a Smart Splitter's
+  overflow to a sink so a stray item never jams it
+- Splitting and merging as built: every splitter parts what reaches it evenly
+  2 or 3 ways among the outputs that can take (an early split is its tree of
+  them); a merger takes from its inputs in turn while both give. A block's
+  output goes evenly to the blocks it feeds; what leaves the factory takes
+  only the overflow (a Smart Splitter). A dedicated line merged with a shared
+  one (an overflow, an import) goes through a priority merger, the dedicated
+  line first, so it's used up and never held back
 - The routing is drawn for you: each block's inputs come from the blocks that
   make them (shared by how many machines each holds), else from IN at the
   ground floor's edge; leftovers go to OUT. Belts carrying the same item share

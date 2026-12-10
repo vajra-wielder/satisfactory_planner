@@ -286,6 +286,44 @@ test('a pipe manifold is a belt\'s: it fills from the front, the fastest machine
   assert.equal(split(true), split(false));
 });
 
+test('splitting and merging as built: a balancer is its tree of 2- and 3-way splitters; out of the factory takes the overflow', () => {
+  const g = groupTree(Array(6).fill(10), Array(6).fill(1)).node;          // 1→2, then each 1→3
+  assert.equal(g.s.length, 2); assert.equal(g.s[0].s.length, 3);
+  // a block makes 60: 20 to a block here, the rest out — the block here gets its fill first, as if out weren't there
+  const mk = { n: 2, ins: [{ item: 'ore', per: 30, hold: 100 }], outs: { x: 30 }, outHold: { x: 100 } };
+  const use = { n: 2, ins: [{ item: 'x', per: 10, hold: 100 }], outs: {} };
+  const base = [{ to: 0, item: 'ore', from: -1, rate: 60 }, { to: 1, item: 'x', from: 0, share: 1 / 3, delay: 5, cap: 480 }];
+  const withOut = simulateFactory([mk, use], [...base, { to: -1, item: 'x', from: 0, share: 2 / 3 }]).done[1];
+  assert.equal(withOut, simulateFactory([mk, use], [...base, { to: -1, item: 'x', from: 0, share: 2 / 3, cap: 0.001 }]).done[1]);
+});
+
+test('one block feeding two that take 250 and 150: a 5:3 ratio balancer is up at once; split evenly, one waits on the other filling', () => {
+  const mk = { n: 4, ins: [{ item: 'ore', per: 100, hold: 100, sizes: [1, 1, 1, 1] }], outs: { x: 100 }, outHold: { x: 100 } };
+  const a = { n: 5, ins: [{ item: 'x', per: 50, hold: 100, sizes: [1, 1, 1, 1, 1] }], outs: {} }, b = { n: 3, ins: [{ item: 'x', per: 50, hold: 100, sizes: [1, 1, 1] }], outs: {} };
+  const feeds = w => [{ to: 0, item: 'ore', from: -1, rate: 400 }, { to: 1, item: 'x', from: 0, delay: 5, cap: 780, weight: w[0] }, { to: 2, item: 'x', from: 0, delay: 5, cap: 780, weight: w[1] }];
+  const ratio = simulateFactory([mk, a, b], feeds([5, 3])).t, even = simulateFactory([mk, a, b], feeds([1, 1])).t;
+  assert.ok(ratio < 30, String(ratio)); assert.ok(even > 5 * ratio, `${even} vs ${ratio}`);
+});
+
+test('a splitter with a full Mk.4 belt in, two Mk.3s and a Mk.1 out: the Mk.1 takes its 60, the Mk.3s 210 each', () => {
+  const mk = { n: 4, ins: [{ item: 'ore', per: 120, hold: 100, sizes: [1, 1, 1, 1] }], outs: { x: 120 }, outHold: { x: 100 } };
+  const use = per => ({ n: 1, ins: [{ item: 'x', per, hold: 100 }], outs: {} });
+  const feeds = [{ to: 0, item: 'ore', from: -1, rate: 480 }, { to: 1, item: 'x', from: 0, delay: 5, cap: 270 },
+    { to: 2, item: 'x', from: 0, delay: 5, cap: 270 }, { to: 3, item: 'x', from: 0, delay: 5, cap: 60 }];
+  const r = simulateFactory([mk, use(210), use(210), use(60)], feeds);
+  assert.ok(r.t < 30, String(r.t));
+});
+
+test('a dedicated line merged with an import: a priority merger uses it up first — merged in turn, it backs up and stops', () => {
+  // the line makes 40/min, all for the block taking 60; 100/min comes in too
+  const line = { n: 2, ins: [{ item: 'ore', per: 20, hold: 100 }], outs: { x: 20 }, outHold: { x: 100 } };
+  const use = { n: 2, ins: [{ item: 'x', per: 30, hold: 100 }], outs: {} };
+  const feeds = priority => [{ to: 0, item: 'ore', from: -1, rate: 40 }, { to: 1, item: 'x', from: 0, share: 1, delay: 5, cap: 480, priority },
+    { to: 1, item: 'x', from: -1, rate: 100, delay: 5, cap: 480 }];
+  assert.equal(simulateFactory([line, use], feeds(false), { max: 3600 }).done[0], Infinity, 'in turn: 30 of its 40 taken, the rest backs up');
+  assert.ok(isFinite(simulateFactory([line, use], feeds(true), { max: 3600 }).done[0]));
+});
+
 test('each machine at its own clock: what it takes and makes, and the slow one last', () => {
   // 3 smelters at 100% and one at 40% (of the average 85%): they make what their clocks say
   const w = [100, 100, 100, 40].map(c => c / 85);

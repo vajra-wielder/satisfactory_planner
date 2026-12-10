@@ -369,7 +369,7 @@ export function evenSplit(k) {
  *   input (a loop-back balancer), so each of the k gets exactly 1/k.
  */
 export function balancer(k) {
-  let m = Math.max(1, k);
+  let m = Math.max(1, Math.round(k) || 1);
   while (!evenSplit(m)) m++;
   const ways = evenSplit(m);
   const splitters = ways.reduce((a, _, i) => a + ways.slice(0, i).reduce((p, x) => p * x, 1), 0);
@@ -397,7 +397,12 @@ export function groupTree(needs, sizes) {
   let at = 0;
   sizes.forEach(n => { groups.push(manifoldTree(needs.slice(at, at + n))); at += n; });
   const bal = balancer(groups.length);
-  return { node: groups.length === 1 ? groups[0] : { s: groups }, splitters: bal.splitters, bal };
+  // the splitters as built: each parts what reaches it evenly 2 or 3 ways, among the outputs that can take
+  // (one that can't, its part to the others of that splitter). A loop-back balancer sends its spares round
+  // again: its outputs share as one
+  const nest = (list, d) => (list.length === 1 ? list[0] : d >= bal.ways.length ? { s: list }
+    : { s: Array.from({ length: bal.ways[d] }, (_, i) => nest(list.slice(i * list.length / bal.ways[d], (i + 1) * list.length / bal.ways[d]), d + 1)) });
+  return { node: groups.length === 1 ? groups[0] : bal.loop ? { s: groups } : nest(groups, 0), splitters: bal.splitters, bal };
 }
 
 /** Simulate a tree fed `rate`/min from empty — exactly, from event to event (see simulateFactory).
@@ -468,7 +473,10 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
  *  the average — 1 each if left out]}]; feeds: [{to (a block's index, or -1:
  *  away — a sink, storage, OUT), item, from (a block's index, or -1: from
  *  outside at `rate` /min from the start), share (of what `from` makes of it),
- *  rate (/min, when it all runs), delay, cap}]; an input with `full` starts with a stack in each machine.
+ *  rate (/min, when it all runs), delay, cap, priority (into a priority merger's first input), rank (out of
+ *  its maker: lower first, the rest its overflow; equal ranks share by weight — evenly, or a ratio balancer's
+ *  outputs each)}]; an input
+ *  with `full` starts with a stack in each machine.
  *  → {t: s until every machine runs at 100% for good, done: [s per block]} */
 export function simulateFactory(blocks, feeds, { max = 4 * 3600 } = {}) {
   const r = solveFactory(blocks, feeds, { max });
@@ -607,9 +615,12 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       for (const l of x.leaves) l._in = 0;
       const took = give(x.tree, got);
       x.leaves.forEach((l, i) => { x.db[i] = l._in - run[i] * l.m / 60; if (l._b <= 1e-9 && x.db[i] < 0) x.db[i] = 0; });
-      // a merger takes from its belts in turn: an even share each, none more than it has
+      // a merger takes from its belts in turn: an even share each, none more than it has; a priority merger
+      // all its priority belt brings first (a dedicated line, never held back by an overflow merged in)
       const tk = off.map(() => 0);
-      for (let left = took, open = off.map((_, j) => j); left > 1e-12 && open.length;) {
+      let left = took;
+      x.fs.forEach((f, j) => { if (f.priority) { tk[j] = Math.min(off[j], left); left -= tk[j]; } });
+      for (let open = off.map((_, j) => j).filter(j => !x.fs[j].priority); left > 1e-12 && open.length;) {
         const per = left / open.length, small = open.filter(j => off[j] - tk[j] <= per + 1e-12);
         if (!small.length) { open.forEach(j => { tk[j] += per; }); break; }
         small.forEach(j => { left -= off[j] - tk[j]; tk[j] = off[j]; });
@@ -638,14 +649,21 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       const made = b.w.reduce((a, v, i) => a + run[i] * v, 0) * per / 60;
       const lim = fs.map(f => (jammed(f) ? Math.min(f.cap, f.took) : f.cap)), room2 = lim.reduce((a, v) => a + v, 0);
       const out = b.ob[it] > 1e-9 ? room2 : Math.min(made, room2);
-      const send = fs.map(() => 0), wt = fs.map(f => f.share ?? 1 / fs.length);
-      let left = out, open = fs.map((_, j) => j);
-      while (left > 1e-12 && open.length) {
-        const W = open.reduce((a, j) => a + (wt[j] || 1e-9), 0), full = [];
-        for (const j of open) { const want = left * (wt[j] || 1e-9) / W; if (send[j] + want >= lim[j] - 1e-12) full.push(j); }
-        if (!full.length) { for (const j of open) send[j] += left * (wt[j] || 1e-9) / W; left = 0; break; }
-        for (const j of full) { left -= lim[j] - send[j]; send[j] = lim[j]; }
-        open = open.filter(j => !full.includes(j));
+      // splitters part it evenly among the belts that can take (a load balancer); belts ranked one after
+      // another take in turn what the ones before can't (a Smart Splitter's overflow); what leaves the
+      // factory takes only what's left
+      const send = fs.map(() => 0), rk = f => (f.to < 0 ? Infinity : f.rank || 0);
+      let left = out;
+      for (const r of [...new Set(fs.map(rk))].sort((x, y) => x - y)) {
+        const open0 = fs.map((_, j) => j).filter(j => rk(fs[j]) === r);
+        // (a ratio balancer: each its number of the balancer's outputs)
+        let open = open0;
+        while (left > 1e-12 && open.length) {
+          const W = open.reduce((a, j) => a + (fs[j].weight || 1), 0), full = open.filter(j => send[j] + left * (fs[j].weight || 1) / W >= lim[j] - 1e-12);
+          if (!full.length) { for (const j of open) send[j] += left * (fs[j].weight || 1) / W; left = 0; break; }
+          for (const j of full) { left -= lim[j] - send[j]; send[j] = lim[j]; }
+          open = open.filter(j => !full.includes(j));
+        }
       }
       fs.forEach((f, j) => {
         const was = f.send;
