@@ -579,7 +579,7 @@ LOGI_RECIPES = {
     "Smart_Splitter": "Recipe_ConveyorAttachmentSplitterSmart_C",
     "Programmable_Splitter": "Recipe_ConveyorAttachmentSplitterProgrammable_C",
     "Pipeline_Pump_Mk1": "Recipe_PipelinePump_C", "Pipeline_Pump_Mk2": "Recipe_PipelinePumpMK2_C",
-    "Fluid_Buffer": "Recipe_PipeStorageTank_C", "Foundation": "Recipe_Foundation_8x1_01_C",
+    "Fluid_Buffer": "Recipe_PipeStorageTank_C", "Pipeline_Junction_Cross": "Recipe_PipelineJunction_Cross_C", "Foundation": "Recipe_Foundation_8x1_01_C",
     "Train_Station": "Recipe_TrainStation_C", "Freight_Platform": "Recipe_TrainDockingStation_C",
     "Fluid_Freight_Platform": "Recipe_TrainDockingStationLiquid_C", "Truck_Station": "Recipe_TruckStation_C",
 }

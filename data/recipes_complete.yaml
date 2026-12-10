@@ -2999,6 +2999,7 @@ logistics:
     Pipeline_Pump_Mk1: {cost: {Copper_Sheet: 2, Rotor: 2}, power_mw: 4, head_m: 20}
     Pipeline_Pump_Mk2: {cost: {Heavy_Modular_Frame: 1, Motor: 2, Plastic: 10}, power_mw: 8, head_m: 50}
     Fluid_Buffer: {cost: {Copper_Sheet: 10, Modular_Frame: 5}, m3: 400}
+    Pipeline_Junction_Cross: {cost: {Copper_Sheet: 4}}     # a pipe manifold's splitter and merger
     Foundation: {cost: {Concrete: 5}, size_m: [8, 8, 1]}
     # at a dock: a station for what comes in or goes out by train or truck (size_m: along the edge,
     # out from it — approximate); a freight platform loads or unloads two belts (two pipes)

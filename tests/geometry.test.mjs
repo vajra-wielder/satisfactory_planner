@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { design, parseSplit, splitBelt, splitSVG, streamCount, feedPattern,
-         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, planGroups, balancer, simulateFactory, groupSizes, fluidTree } from '../frontend/geometry.js';
+         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, planGroups, balancer, simulateFactory, groupSizes, feedTree } from '../frontend/geometry.js';
 
 // ── Belt splits ──
 const ev = t => { const v = Number(t); return Number.isFinite(v) ? v : null; };
@@ -225,16 +225,15 @@ test('what can\'t leave backs up into the output slots: a stack each, then the m
   assert.equal(half.t, Infinity);
 });
 
-test('fluids fill their slots too: a pipe manifold shares evenly, a slot (50 m³) each', () => {
-  // 4 refineries take 30 m³/min of crude each; 150/min comes in (30 spare): they share it, fill alike
-  const ref = { n: 4, ins: [{ item: 'crude', per: 30, hold: 50, fluid: true }], outs: { rubber: 20 }, outHold: { rubber: 200 } };
+test('fluids fill their tanks too: a pipe manifold fills from the front as a belt\'s does, a tank (50 m³) each', () => {
+  // 4 refineries take 30 m³/min of crude each; 150/min comes in (30 spare): the front fills first
+  const ref = fluid => ({ n: 4, ins: [{ item: 'crude', per: 30, hold: 50, fluid }], outs: { rubber: 20 }, outHold: { rubber: 200 } });
   const feeds = [{ to: 0, item: 'crude', from: -1, rate: 150 }, { to: -1, item: 'rubber', from: 0, share: 1 }];
-  const r = simulateFactory([ref], feeds);
-  assert.equal(r.t, 0, 'enough for all from the start: each gets its share at once');
-  // exactly enough: all run from the start, nothing banks — still 100%
-  assert.equal(simulateFactory([ref], [{ ...feeds[0], rate: 120 }, feeds[1]]).t, 0);
+  const r = simulateFactory([ref(true)], feeds);
+  assert.ok(r.t > 0 && isFinite(r.t), String(r.t));
+  assert.equal(r.t, simulateFactory([ref(false)], feeds).t, 'the same as a belt\'s');
   // short: never
-  assert.equal(simulateFactory([ref], [{ ...feeds[0], rate: 100 }, feeds[1]], { max: 300 }).t, Infinity);
+  assert.equal(simulateFactory([ref(true)], [{ ...feeds[0], rate: 100 }, feeds[1]], { max: 300 }).t, Infinity);
 });
 
 test('a byproduct into its own input (a Blender\'s acid) comes up; one taken only far down backs up and stops it', () => {
@@ -271,13 +270,20 @@ test('two backed-up belts into one block: taken from in turn, settled quickly (n
   assert.equal(r.done[0], Infinity, 'makes 240, 120 taken: the rest backs up and the makers slow — as in the game');
 });
 
-test('a pipe manifold with mixed clocks: a branch a clock behind a valve, so the faster machine isn\'t left waiting', () => {
-  // 12 at 30 m³/min and one at 34: shared evenly, the fast one would wait on twelve tanks filling at a trickle
-  const needs = [...Array(12).fill(30), 34], t = fluidTree(needs);
-  assert.equal(t.s.length, 2); assert.ok(t.s.every(g => g.valve > 0));
-  const r = simulateFactory([{ n: 13, w: needs.map(v => v / (394 / 13)), ins: [{ item: 'oil', per: 394 / 13, hold: 50, fluid: true }], outs: {} }],
-    [{ to: 0, item: 'oil', from: -1, rate: 394 }], { max: 3600 });
-  assert.ok(r.t < 60, String(r.t));
+test('a pipe manifold is a belt\'s: it fills from the front, the fastest machine first — the same times, item for item', () => {
+  // one at 34/min, then twelve at 30, fed exactly what they take
+  const needs = [34, ...Array(12).fill(30)], avg = 394 / 13;
+  const run = fluid => simulateFactory([{ n: 13, w: needs.map(v => v / avg), ins: [{ item: 'x', per: avg, hold: 50, fluid }], outs: {} }],
+    [{ to: 0, item: 'x', from: -1, rate: 394 }], { max: 4 * 3600 }).t;
+  assert.equal(run(true), run(false));
+  assert.ok(isFinite(run(true)));
+  // split early into 13 groups: the fast one ahead of the split, the balancer shares the rest exactly
+  const t = feedTree(needs, Array(13).fill(1));
+  assert.equal(t.s[0].m, 34);
+  const split = fluid => simulateFactory([{ n: 13, w: needs.map(v => v / avg), ins: [{ item: 'x', per: avg, hold: 50, fluid, sizes: Array(13).fill(1) }], outs: {} }],
+    [{ to: 0, item: 'x', from: -1, rate: 394 }], { max: 4 * 3600 }).t;
+  assert.ok(isFinite(split(true)), 'a balancer alone would give it 1/13 — 30.3 of its 34, for good');
+  assert.equal(split(true), split(false));
 });
 
 test('each machine at its own clock: what it takes and makes, and the slow one last', () => {

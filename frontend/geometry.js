@@ -380,6 +380,18 @@ export function balancer(k) {
  *   exact early split (a balancer) feeding each group its own manifold: the tree
  *   (one equal-share node over the groups — a balancer's outputs share evenly…
  */
+/** What feeds a block's machines (fastest first), pipe or belt alike: the faster ones ahead of any
+ *  split — they fill first, and the rest goes on into it — then the rest split into `sizes`' groups
+ *  (each its own manifold; a balancer shares between groups of equal machines exactly). */
+export function feedTree(needs, sizes = [needs.length]) {
+  const base = Math.min(...needs);
+  let p = 0;
+  if (sizes.length > 1) while (p < needs.length - 1 && needs[p] > base + 1e-9) p++;
+  const left = sizes.slice();
+  for (let k = p; k > 0;) { const d = Math.min(k, left[0]); left[0] -= d; k -= d; if (!left[0]) left.shift(); }
+  const rest = needs.slice(p), tail = left.length > 1 ? groupTree(rest, left).node : manifoldTree(rest);
+  return needs.slice(0, p).reduceRight((acc, m) => ({ s: [{ m }, acc] }), tail);
+}
 export function groupTree(needs, sizes) {
   const groups = [];
   let at = 0;
@@ -413,7 +425,7 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
     let worst = 0;
     for (const x of inputs) {
       const needs = x.needs || Array(n).fill(x.per);                // each machine's, at its clock
-      worst = Math.max(worst, simulateFill(groupTree(needs, sizes).node, needs.reduce((a, v) => a + v, 0), { ...opts, max, hold: x.hold }).t);
+      worst = Math.max(worst, simulateFill(feedTree(needs, sizes), needs.reduce((a, v) => a + v, 0), { ...opts, max, hold: x.hold }).t);
       if (worst === Infinity) break;
     }
     return worst;
@@ -471,15 +483,6 @@ export function simulateFactory(blocks, feeds, { max = 4 * 3600 } = {}) {
 // sender); a splitter shares evenly among the outputs that can still take (a machine whose slot
 // isn't full takes all it's offered; a full one, what it uses). Done: the last moment any machine
 // runs short; never, if it settles with one still short.
-// A pipe manifold shares evenly among the machines that can still take. With mixed clocks, the faster
-// ones would wait on the slow ones' tanks filling (hours, when the difference is small): each clock gets
-// a branch of its own, behind a valve set to what its machines take
-export function fluidTree(needs) {
-  if (needs.length === 1) return { m: needs[0] };
-  const by = new Map();
-  needs.forEach(m => { const k = m.toFixed(4); if (!by.has(k)) by.set(k, []); by.get(k).push({ m }); });
-  return by.size === 1 ? { s: needs.map(m => ({ m })) } : { s: [...by.values()].map(ls => ({ s: ls, valve: ls.reduce((a, l) => a + l.m, 0) / 60 })) };
-}
 const FAST = 1e6;                    // a belt with no limit given: as good as instant
 const FULL = 0.999;                  // at 100%: to the planner's 0.1% (a loop of what a block makes itself creeps up to it)
 const NEAR = 0.05;                   // nothing is instant: a belt or pipe between blocks is 1 m at least
@@ -489,11 +492,9 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
     const ins = b.ins.map(x => {
       let tree = x.tree;
       if (!tree) {
-        // a pipe manifold shares evenly among the machines that can still take; a belt one, from
-        // the front, through its split
+        // a manifold — a pipe's as a belt's — fills from the front (the fastest machines first), through its split
         const needs = w.map(v => x.per * v), sizes = x.sizes || [b.n];
-        tree = x.fluid ? fluidTree(needs)
-          : sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs);
+        tree = feedTree(needs, sizes);
       }
       const leaves = [];
       const walk = nd => { if (nd.m != null) { nd._b = 0; nd._in = 0; leaves.push(nd); } else nd.s.forEach(walk); };
@@ -529,13 +530,11 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
     if (n.m != null) return (n._cap = n._b >= n._hold - 1e-9 ? run[n._i] * n.m / 60 : Infinity);
     let c = 0;
     for (const k of n.s) c += cap(k, run);
-    n._sum = c;
-    return (n._cap = n.valve != null ? Math.min(c, n.valve) : c);
+    return (n._cap = c);
   };
   const give = (n, f) => {
     if (n.m != null) { const t = Math.min(f, n._cap); n._in = t; return t; }
-    if (n.valve != null) f = Math.min(f, n.valve);           // a valve lets no more through than it's set to
-    if (f >= n._sum - 1e-12) { let t = 0; for (const k of n.s) t += give(k, k._cap); return t; }
+    if (f >= n._cap - 1e-12) { let t = 0; for (const k of n.s) t += give(k, k._cap); return t; }
     let left = f, open = n.s, taken = 0;
     for (;;) {
       const per = left / open.length, small = open.filter(k => k._cap < per - 1e-12);

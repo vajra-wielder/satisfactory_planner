@@ -243,8 +243,8 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   many to a row, or remove it (Delete). A line with machines at different
   clocks runs them at one even clock when it can (no power shards or
   somersloops: the same output for less power, and exact splits) — else
-  each machine at its own clock, the slowest first on its lane, where a
-  manifold fills soonest. Click
+  each machine at its own clock, the fastest first on its lane or pipe,
+  where a manifold fills first. Click
   a floor (or its tab) to set its size. Auto-lay the rest places what isn't
   placed. From your save lays out the base you've built: each height in the
   save a floor, each line's machines standing together a block — as many to
@@ -321,9 +321,10 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   machines. Opens in its own window, a factory a page, to print or keep beside the game
 - Pipes and power: pipes are planned to 90% of what they carry (270 of 300,
   540 of 600 m³/min). In the start-up, a fluid fills each machine's slots
-  (50 m³ in, 50 m³ out) from a pipe manifold that shares evenly — with
-  mixed clocks, a branch for each clock behind a valve set to what its
-  machines take (else the faster ones wait on the slower ones' tanks). What a block
+  (50 m³ in, 50 m³ out). A pipe manifold is a belt's: it fills from the
+  front, the fastest machines first, split early the same way (a pipeline
+  junction for each splitter and merger) — only how fast it carries, how
+  much, and the 50 m³ tanks differ. What a block
   makes and takes itself (a Blender's sulfuric acid) goes out of each row's
   end straight back into its own input pipe there — a short tee, not round
   the block. A loop nothing comes into from outside (canisters round
@@ -333,8 +334,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   takes from them in turn. A pipe going up climbs the head
   lift of what puts it out for free (a refinery, blender or packager, or an
   extractor on the factory's own nodes: 10 m), then gets a pump for each head lift it climbs
-  (Mk.1 20 m, Mk.2 50 m), one riser's worth; a block with a fluid input is
-  told to start from a Fluid Buffer. Each block has its megawatts; up top,
+  (Mk.1 20 m, Mk.2 50 m), one riser's worth. Each block has its megawatts; up top,
   the whole layout's, pumps included
 - What it takes to build: with nothing picked, the list of everything
   besides the machines — belt and lift metres by tier, pipe, splitters,

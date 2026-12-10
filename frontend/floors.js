@@ -38,7 +38,7 @@
  * re-solved for.
  */
 import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics, setResult, fetchScenario } from './state.js';
-import { itemColor, manifoldTree, groupTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
+import { itemColor, manifoldTree, feedTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
 import { carrier as carrier0, ordered, rname, PIPE_FILL } from './ui.js';
 
 // what carries an item at a rate: asked thousands of times a draw, so remembered
@@ -95,7 +95,7 @@ function clocksOf(b) {
   if (!f || evenable(f)) { let o = ONES.get(n); if (!o) ONES.set(n, (o = Object.freeze(Array(n).fill(1)))); return o; }
   let L = LCLK.get(f);
   if (!L) {
-    const all = (f.layout?.length ? f.layout.flatMap(g => Array(g.count).fill(+g.clock_pct || 100)) : Array(f.machines_final).fill(+f.clock_pct || 100)).sort((x, y) => x - y);
+    const all = (f.layout?.length ? f.layout.flatMap(g => Array(g.count).fill(+g.clock_pct || 100)) : Array(f.machines_final).fill(+f.clock_pct || 100)).sort((x, y) => y - x);      // the fastest first on the lane or pipe: they fill first
     LCLK.set(f, (L = { all, mean: all.reduce((a, v) => a + v, 0) / (all.length || 1) || 100, by: new Map() }));
   }
   // where its machines start in the line's: after the blocks of the line before it (by id), worked out once
@@ -138,7 +138,7 @@ export function shape(b) {
   const ins = Object.keys(f?.inputs || {}), outs = Object.keys(f?.outputs || {});
   const n = Math.max(1, b.count);
   const sp = split(b), sizes = sp.sizes, bal = sizes.length > 1 ? sp.bal : null;
-  const balIns = bal ? ins.filter(it => !FLUIDS.has(it)) : [];
+  const balIns = bal ? ins : [];
   const BW = bal ? STAGE * (bal.loop ? 2 : 1) : 0;                // the first splitter, and a loop's merger
   const cols = Math.max(1, Math.min(n, b.cols || autoCols(f, n, BW))), rows = Math.ceil(n / cols);
   const left = BW + PAD + ins.length * STEP, right = PAD + outs.length * STEP;
@@ -243,12 +243,13 @@ export function split(b, lim = factory().budget.get(b) ?? (layout().fill_limit >
   const f = lineOf(b.line), n = Math.max(1, b.count);
   if (!f) return { k: 1, sizes: [n], t: 0, now: 0, bal: null };
   const N = f.machines_final;
-  const ins = Object.keys(f.inputs || {}).filter(it => f.inputs[it] > 0), sol = ins.filter(it => !FLUIDS.has(it));
+  // every input — a pipe's as a belt's: a manifold that fills from the front
+  const ins = Object.keys(f.inputs || {}).filter(it => f.inputs[it] > 0), sol = ins;
   const w = clocksOf(b);
-  const solids = sol.map(it => ({ per: f.inputs[it] / N, hold: STACKS[it] || 100, needs: w.map(v => f.inputs[it] / N * v) }));
+  const solids = sol.map(it => ({ per: f.inputs[it] / N, hold: FLUIDS.has(it) ? 50 : STACKS[it] || 100, needs: w.map(v => f.inputs[it] / N * v) }));
   const ws = wsum(b);
   const min = Math.max(1, ...ins.map(it => carrier(it, f.inputs[it] / N * ws).n || 1));
-  // a balancer per solid lane; one whose loop needs a faster belt than the lane costs the most
+  // a balancer per lane (or pipe); one whose loop needs a faster belt than the lane costs the most
   const score = (k, bal) => sol.reduce((a, it) => {
     const r = f.inputs[it] / N * ws, base = carrier(it, r), loop = carrier(it, r * bal.m / k);
     return a + (loop.cap > base.cap + 1e-9 || loop.n > base.n ? 1000 : 0) + bal.splitters + bal.mergers;
@@ -261,13 +262,13 @@ export function manifold(b, item) {
   const f = lineOf(b.line);
   if (!f || !(f.inputs?.[item] > 0)) return null;
   const per = f.inputs[item] / f.machines_final, n = b.count, rate = per * wsum(b), cr = carrier(item, rate);
-  const fluid = FLUIDS.has(item), hold = STACKS[item] || 100, sp = split(b), sizes = sp.sizes;
+  const fluid = FLUIDS.has(item), hold = fluid ? 50 : STACKS[item] || 100, sp = split(b), sizes = sp.sizes;
   return memo([item, per, n, sizes.join(','), hold, clockSig(b)].join('|'), () => {
     const needs = clocksOf(b).map(v => per * v);
-    const now = fluid ? null : simulateFill(sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs), rate, SIM(hold));
+    const now = simulateFill(feedTree(needs, sizes), rate, SIM(hold));
     let one;   // as one manifold: only the inspector asks, so worked out when it does
     return { item, per, n, rate, cr, hold, fluid, now, sizes, bal: sp.bal,
-             get one() { return one ??= fluid || sizes.length === 1 ? now : simulateFill(manifoldTree(needs), rate, SIM(hold)); } };
+             get one() { return one ??= sizes.length === 1 ? now : simulateFill(manifoldTree(needs), rate, SIM(hold)); } };
   });
 }
 
@@ -836,9 +837,11 @@ function partsOf(P, only = null) {        // only: one floor's
     s.feeds.forEach(x => run(carrier(x.item, f.inputs[x.item] / N * ws * x.share), x.m));
     s.loops.forEach(x => run(crOut(x.item), x.m * s.rows));
     // manifolds: a splitter before each machine but a group's last; the feeder parts at each row after the first
-    s.ins.filter(it => !FLUIDS.has(it)).forEach(() => { add('Conveyor_Splitter', s.sizes.reduce((a, g) => a + g - 1, 0) + s.rows - 1); });
-    s.outs.filter(it => !FLUIDS.has(it)).forEach(() => { add('Conveyor_Merger', n - 1 + s.rows - 1); });
-    if (s.bal) s.balIns.forEach(() => { add('Conveyor_Splitter', s.bal.splitters); add('Conveyor_Merger', s.bal.mergers); });
+    // (on a pipe, a junction for each splitter or merger)
+    const sp = it => (FLUIDS.has(it) ? 'Pipeline_Junction_Cross' : 'Conveyor_Splitter'), mg = it => (FLUIDS.has(it) ? 'Pipeline_Junction_Cross' : 'Conveyor_Merger');
+    s.ins.forEach(it => { add(sp(it), s.sizes.reduce((a, g) => a + g - 1, 0) + s.rows - 1); });
+    s.outs.forEach(it => { add(mg(it), n - 1 + s.rows - 1); });
+    if (s.bal) s.balIns.forEach(it => { add(sp(it), s.bal.splitters); add(mg(it), s.bal.mergers); });
     const solids = s.ins.filter(it => !FLUIDS.has(it));
     if (b.sushi && solids.length > 1) { add('Programmable_Splitter'); add('Smart_Splitter', solids.length); }
   });
@@ -847,7 +850,7 @@ function partsOf(P, only = null) {        // only: one floor's
     if (only != null && fi !== only) return;
     F.runs.forEach(r => run(r.cr, r.end - r.start + 1));
     F.ends.forEach(e => run(carrier(e.item, 1), Math.abs(e.pts[0][0] - e.pts[1][0]) + Math.abs(e.pts[0][1] - e.pts[1][1])));
-    F.junctions.forEach(j => { if (!FLUIDS.has(j.key)) add(j.kind === 'merge' ? 'Conveyor_Merger' : 'Conveyor_Splitter'); });
+    F.junctions.forEach(j => add(FLUIDS.has(j.key) ? 'Pipeline_Junction_Cross' : j.kind === 'merge' ? 'Conveyor_Merger' : 'Conveyor_Splitter'));
     F.crossings.forEach(x => run(x.cr, 8, true));           // an overpass: up 4 m and down again
   });
   // a lift costs by its height, rounded up to an even number of metres
@@ -1108,16 +1111,10 @@ function guideSection() {
     steps.push(['Foundations', [box(`${flr.w} × ${flr.d} foundations (${flr.w * flr.d})`)]]);
     steps.push(['Machines', bs.map(([b, s]) => box(`<b>${esc(rname(s.f))}</b>: ${b.count} × ${esc(s.f.machine.replace(/_/g, ' '))}, ${s.rows} row${s.rows > 1 ? 's' : ''} of ${s.cols}, at ${Math.round(b.x)}, ${Math.round(b.y)} m${b.rot ? `, turned ${b.rot * 90}°` : ''}`))]);
     steps.push(['Splits and manifolds', bs.flatMap(([b, s]) => [
-      ...(s.bal ? s.balIns.map(it => box(`${esc(rname(s.f))} — ${esc(itemName(it))}: split ${sizesTxt(s.sizes).replace(/×/g, ' groups of ')}: ${s.bal.ways.map(v => '1→' + v).join(', then ')} (${s.bal.splitters} splitters${s.bal.loop ? `, a merger looping ${s.bal.loop} back` : ''}), along the lane`)) : []),
-      box(`${esc(rname(s.f))}: a splitter before each machine but each group's last, a merger after each on the way out${b.sushi ? '; a Programmable Splitter sorting the sushi belt, a Smart Splitter (overflow → sink) ending each lane' : ''}`),
-      // a pipe manifold with mixed clocks: a branch a clock, each behind a valve (as the start-up assumes)
-      ...s.ins.filter(it => FLUIDS.has(it) && b.count > 1).flatMap(it => {
-        const by = new Map();
-        clocksOf(b).forEach(v => by.set(v.toFixed(4), (by.get(v.toFixed(4)) || 0) + 1));
-        if (by.size < 2) return [];
-        const per = s.f.inputs[it] / s.f.machines_final;
-        return [box(`${esc(rname(s.f))} — ${esc(itemName(it))}: a branch for each clock, each behind a valve — ${[...by].map(([v, n]) => `${n} at ${num(Math.round(+v * s.clock * 10) / 10)}% (valve ${num(per * +v * n)} m³/min)`).join(', ')}; shared evenly, the faster ones would wait on the slower ones' tanks`)];
-      }),
+      ...(s.bal ? s.balIns.map(it => box(`${esc(rname(s.f))} — ${esc(itemName(it))}: split ${sizesTxt(s.sizes).replace(/×/g, ' groups of ')}: ${s.bal.ways.map(v => '1→' + v).join(', then ')} (${s.bal.splitters} ${FLUIDS.has(it) ? 'junctions' : 'splitters'}${s.bal.loop ? `, a ${FLUIDS.has(it) ? 'junction' : 'merger'} looping ${s.bal.loop} back` : ''}), along the ${FLUIDS.has(it) ? 'pipe' : 'lane'}`)) : []),
+      box(`${esc(rname(s.f))}: a splitter before each machine but each group's last, a merger after each on the way out${s.ins.concat(s.outs).some(it => FLUIDS.has(it)) ? ' (on a pipe, a junction for each)' : ''}${b.sushi ? '; a Programmable Splitter sorting the sushi belt, a Smart Splitter (overflow → sink) ending each lane' : ''}`),
+      // mixed clocks: the fastest first along the lane and the pipe — they fill first, the rest goes on
+      ...(new Set(clocksOf(b).map(v => v.toFixed(4))).size > 1 ? [box(`${esc(rname(s.f))}: the fastest machines first along the lane and the pipe, ahead of any split (${[...clocksOf(b).reduce((m, v) => m.set(v.toFixed(4), (m.get(v.toFixed(4)) || 0) + 1), new Map())].map(([v, n]) => `${n} at ${num(Math.round(+v * s.clock * 10) / 10)}%`).join(', then ')})`)] : []),
       ...s.loops.map(x => box(`${esc(rname(s.f))} — ${esc(itemName(x.item))}: out of each row's end and straight back into its own input pipe there, ${num(Math.round(x.m))} m a row`))])]);
     const belts = Object.entries(pp.rows).filter(([key]) => key.startsWith('belt:') || key.startsWith('pipe:')).sort((a, b) => a[0].localeCompare(b[0])).map(([key, r]) => box(`${pn(key)}: ${num(r.n)} m`));
     const F = P0.floors[fi], j = F.junctions.filter(x => !FLUIDS.has(x.key));
@@ -1389,7 +1386,7 @@ function draw() {
 // Nothing picked: what the whole layout takes to build, besides the machines
 const PNAME = { Conveyor_Splitter: 'Splitters', Conveyor_Merger: 'Mergers', Smart_Splitter: 'Smart Splitters', Programmable_Splitter: 'Programmable Splitters',
   Pipeline_Pump_Mk1: 'Pipeline Pumps Mk.1', Pipeline_Pump_Mk2: 'Pipeline Pumps Mk.2', Train_Station: 'Train Stations', Freight_Platform: 'Freight Platforms',
-  Fluid_Freight_Platform: 'Fluid Freight Platforms', Truck_Station: 'Truck Stations', Foundation: 'Foundations (8 × 8 m)', Fluid_Buffer: 'Fluid Buffers' };
+  Fluid_Freight_Platform: 'Fluid Freight Platforms', Truck_Station: 'Truck Stations', Foundation: 'Foundations (8 × 8 m)', Fluid_Buffer: 'Fluid Buffers', Pipeline_Junction_Cross: 'Pipeline Junctions' };
 function partsHTML() {
   if (!P?.parts || !P.sh.size) return '';
   const L = layout(), { rows } = P.parts, done = L.done || {};
@@ -1424,7 +1421,7 @@ function inspector() {
   const s = shape(SEL), N = f.machines_final, n = SEL.count;
   const mixed = (f.layout || []).length > 1, even = evenable(f);
   const clock = mixed && even ? `${num(Math.round(s.clock * 10) / 10)}% each <span class="n-hint" title="The plan has ${f.layout.map(g => `${g.count} × ${num(g.clock_pct)}%`).join(' + ')}: the same output at one even clock uses less power, and the splits share exactly">(evened)</span>`
-    : f.layout?.length ? f.layout.map(g => `${g.count} × ${num(g.clock_pct)}%`).join(' + ') + (mixed ? ' <span class="n-hint">(the slowest first on its lane)</span>' : '') : `${num(f.clock_pct ?? 100)}%`;
+    : f.layout?.length ? f.layout.map(g => `${g.count} × ${num(g.clock_pct)}%`).join(' + ') + (mixed ? ' <span class="n-hint">(the fastest first on its lane or pipe)</span>' : '') : `${num(f.clock_pct ?? 100)}%`;
   const rateRows = (o, dir) => Object.entries(o || {}).map(([it, r]) => `<div class="fl-rate"><i class="bs-c" style="background:${itemColor(it, FLUIDS.has(it))}"></i>${dir} ${esc(itemName(it))}
     <b>${num(r / N)}</b>/min each · <b>${num(r / N * wsum(SEL))}</b> here</div>`).join('');
   // from empty: when this block is at 100%, the whole factory coming up together
@@ -1438,18 +1435,14 @@ function inspector() {
       bal.loop ? `, ${bal.loop} output${bal.loop > 1 ? 's' : ''} looped back to the front through a merger so the ${k} share exactly` : ''}.
 </div>` : '';
   const mfHTML = s.ins.map(it => manifold(SEL, it)).filter(Boolean).map(m => {
-    if (m.fluid) {
-      const ups = P.lifts.filter(l => l.pumps && [...l.legs].some(g => g.to === SEL && g.item === m.item));
-      const pumpTxt = ups.length ? ups.map(l => `up ${num(Math.round(l.rise))} m from floor ${l.from + 1}${l.riser.lifts.length > 1 ? `, on a riser shared with ${l.riser.lifts.length - 1} other floor${l.riser.lifts.length > 2 ? 's' : ''} (${num(Math.round(l.riser.rise))} m)` : ''}: <b>${l.pumps} × ${esc(PNAME[l.pump]?.replace('Pumps', 'Pump') || l.pump)}</b> on it, one each ${LOGISTICS.parts?.[l.pump]?.head_m || ''} m of rise`).join('; ')
-        : 'on its own floor or from above: no pump';
-      return `<div class="fl-mf"><b>${esc(itemName(m.item))}</b> ${num(m.rate)}/min on ${m.cr.label} — ${pumpTxt}.
-        ${n > 1 ? `<span class="n-hint">A Fluid Buffer at the block's start fills first and evens the start-up: the machines then draw from it alike.</span>` : ''}</div>`;
-    }
+    const ups = m.fluid ? P.lifts.filter(l => l.pumps && [...l.legs].some(g => g.to === SEL && g.item === m.item)) : [];
+    const pumpTxt = ups.map(l => ` · up ${num(Math.round(l.rise))} m from floor ${l.from + 1}: <b>${l.pumps} × ${esc(PNAME[l.pump]?.replace('Pumps', 'Pump') || l.pump)}</b> on it`).join('');
     const t = m.now.t, loopCr = bal?.loop ? carrier(m.item, m.rate * bal.m / k) : null;
-    return `<div class="fl-mf"><b>${esc(itemName(m.item))}</b> ${num(m.rate)}/min on ${m.cr.label}${m.cr.n > 1 ? `, a belt to each group` : ''}:
-      every machine at 100% after <b>${secs(t)}</b>${isFinite(t) ? '' : ` — the belt brings ${num(m.now.short)}/min too little`}${
+    const way = m.fluid ? 'pipe' : 'belt';
+    return `<div class="fl-mf"><b>${esc(itemName(m.item))}</b> ${num(m.rate)}/min on ${m.cr.label}${m.cr.n > 1 ? `, a ${way} to each group` : ''}${pumpTxt}:
+      every machine at 100% after <b>${secs(t)}</b>${isFinite(t) ? '' : ` — the ${way} brings ${num(m.now.short)}/min too little`}${
       k > 1 && m.one && m.one.t > t ? ` <span class="n-hint">(one manifold: ${secs(m.one.t)})</span>` : ''}
-      <span class="n-hint">— each machine takes a stack of ${m.hold} first${loopCr ? `; with the loop the lane carries ${num(m.rate * bal.m / k)}/min into the balancer (${loopCr.label})` : ''}</span></div>`;
+      <span class="n-hint">— each machine takes ${m.fluid ? `a tank of ${m.hold} m³` : `a stack of ${m.hold}`} first${loopCr ? `; with the loop the lane carries ${num(m.rate * bal.m / k)}/min into the balancer (${loopCr.label})` : ''}</span></div>`;
   }).join('');
   // outputs: the collector's belt, how mergers share it, byproducts
   const outHTML = s.outs.map((it, j) => {
