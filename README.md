@@ -253,11 +253,17 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   and parts then work on what's built, and Tidy puts what's still to build
   round it. Tidy lays everything out again — blocks too deep for a floor split
   across floors, packed in shelves with room for belts, in a few orders,
-  lengthwise and turned sideways, each flipped end for end where it routes
-  better (tried where its ways come out shorter that way round) — and keeps
-  the layout with the least belt, crossings, lifts and floors (undo puts it
-  back). A big factory takes a while: its button says how far it's got, and
-  the page stays live. On more than three floors it names the
+  lengthwise and turned sideways, and in chains (each block just after what
+  feeds it), each flipped end for end where its ways come out shorter — and
+  keeps the layout with the least belt, crossings, lifts and floors (undo
+  puts it back). With a fill limit, how soon it comes up counts first: while
+  it's late, the way that comes up last is laid out first — its blocks side
+  by side from where it starts to where it ends, each just after what feeds
+  it — then the next slowest. Every layout is judged first by estimate (each
+  way straight from port to port, and the start-up on those lengths: a
+  moment each), and only the best few are routed — Rex Roar, 1,100 machines,
+  in about 8 s (it was 85 s), up in 1.8 min (it was 2.9). Its button says how
+  far it's got, and the page stays live. On more than three floors it names the
   smallest square floor that holds it on three or fewer, one click to use it.
   While you drag a block, its belts wait until you drop it
 - Manifolds that fill in your time: every machine takes a full stack of an

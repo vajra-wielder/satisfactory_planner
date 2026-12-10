@@ -424,11 +424,12 @@ const guess = n => {
 };
 let FROZEN = null;                           // while Tidy tries layouts, or a block is dragged: the splits as they were
 let DRAG = false;
-function factory() {
-  if (FROZEN) return FROZEN;
+// fixed: the splits held (Tidy trying layouts) — the start-up of the blocks where they now stand, on them
+function factory(fixed = null) {
+  if (FROZEN && !fixed) return FROZEN;
   const L = layout(), bs = L.blocks.filter(b => lineOf(b.line)), lim = L.fill_limit > 0 ? L.fill_limit : null;
   if (!RESULT || !bs.length) return { t: 0, done: new Map(), budget: new Map(), fastest: false, seeds: [], prio: [], over: [], dist: [], limits: new Map() };
-  let key = [lim, ...bs.map(b => `${b.id}:${b.line}:${b.count}:${b.sushi ? 1 : 0}:${b.floor}:${clockSig(b)}`)].join('|');
+  let key = [lim, fixed ? 'fixed' : '', ...bs.map(b => `${b.id}:${b.line}:${b.count}:${b.sushi ? 1 : 0}:${b.floor}:${clockSig(b)}`)].join('|');
   const per = FMEMO.get(RESULT) || new Map();
   FMEMO.set(RESULT, per);
   const idx = new Map(bs.map((b, i) => [b, i])), made = (b, it) => { const f = lineOf(b.line); return (f.outputs[it] || 0) / f.machines_final * wsum(b); };
@@ -519,7 +520,7 @@ function factory() {
              outHold: Object.fromEntries(Object.keys(f.outputs || {}).map(it => [it, FLUIDS.has(it) ? 50 : STACKS[it] || 100])),
              ins: Object.entries(f.inputs || {}).filter(([, r]) => r > 0).map(([it, r]) => ({ item: it, per: r / N, hold: FLUIDS.has(it) ? 50 : STACKS[it] || 100, fluid: FLUIDS.has(it), sizes, full: prefill.has(`${i}|${it}`) })) };
   };
-  const budget = new Map(bs.map(b => [b, lim]));
+  const budget = new Map(bs.map(b => [b, fixed ? fixed.get(b) ?? lim : lim]));
   let res = null;
   let never = false;                          // not even on its finest splits: no split or belt makes it
   const sim = max => simulateFactory(bs.map(b => spec(b, budget.get(b))), feeds, { max });
@@ -546,7 +547,7 @@ function factory() {
   }));
   // a late block, and what holds it up: the block feeding it whose items come last, and so on up
   const ups = bs.map((_, i) => feeds.filter(f => f.to === i && f.from >= 0 && f.from !== i));
-  for (let it = 0; it < 24; it++) {
+  for (let it = 0; it < (fixed ? 0 : 24); it++) {
     res = sim(lim == null ? 4 * 3600 : lim + 1);
     if (lim == null || res.t <= lim) break;
     // late: on its finest splits, does it ever come up? If not, no split or belt makes it — it's said so
@@ -570,7 +571,7 @@ function factory() {
     if (!moved) break;
   }
   const specs = () => bs.map(b => spec(b, budget.get(b)));
-  if (!isFinite(res.t)) res = simulateFactory(specs(), feeds, { max: 4 * 3600 });
+  if (!res || !isFinite(res.t)) res = simulateFactory(specs(), feeds, { max: 4 * 3600 });
   const out = { t: res.t, done: new Map(bs.map((b, i) => [b, res.done[i]])), budget, fastest: lim != null && isFinite(res.t) && res.t > lim, seeds, prio, over, dist,
                 limits: new Map(dist.flatMap(x => x.legs || [])) };
   if (per.size > 50) per.clear();
@@ -1105,32 +1106,88 @@ async function lay(L, f0, bs, step) {
   };
   const build = [...bs].sort((a, b) => (rank.get(a.line) ?? 0) - (rank.get(b.line) ?? 0));
   const big = [...bs].sort((a, b) => shape(b).D - shape(a).D);
-  let best = null, done = 0;
-  // each order, the blocks lengthwise and turned sideways
-  for (const rot of [0, 1]) for (const order of [build, [...build].reverse(), big]) {
+  const lim = L.fill_limit > 0 ? L.fill_limit : null, held = FROZEN;
+  // Judged first by estimate — each way straight from port to port (a floor up or down 15 m, a lift),
+  // and with a fill limit how soon it comes up on those lengths — in moments; routed only for the
+  // finalists. Routing is what takes the time (seconds a layout on a big factory)
+  const guessed = fn => { const keep = new Map(DIST); DIST.clear(); try { return fn(); } finally { DIST.clear(); keep.forEach((v, k) => DIST.set(k, v)); } };
+  const startT = () => { FROZEN = null; try { return factory(held.budget); } finally { FROZEN = held; } };
+  const late = FA => (lim == null || !held ? 0 : isFinite(FA.t) ? 10 * FA.t + 1000 * Math.max(0, FA.t - lim) : 1e7);
+  const estimate = () => guessed(() => {
+    let m = 0, lifts = 0;
+    for (const n of links()) {
+      const p = n.from === 'IN' ? n.dock.at : shape(n.from).out[n.item], q = n.to === 'OUT' ? n.dock.at : shape(n.to).in[n.item];
+      if (!p || !q) continue;
+      const df = Math.abs((n.fl[0] ?? 0) - (n.fl[1] ?? 0));
+      m += Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + df * 15; lifts += df ? 1 : 0;
+    }
+    return m + 40 * lifts + 400 * L.floors.length + late(startT());
+  });
+  const routed = () => cost(plan({ ripup: false })) + late(startT());
+  // each block right after what feeds it, down each chain in turn (the plan's own flows): a chain side by side
+  const lk = links(), feeders = b => [...new Set(lk.filter(n => n.to === b && n.from !== 'IN' && n.from !== b && bs.includes(n.from)).map(n => n.from))];
+  const chain = [], seen = new Set(), walk = b => { if (seen.has(b)) return; seen.add(b); feeders(b).forEach(walk); chain.push(b); };
+  [...build].reverse().forEach(walk);
+  const cands = [];
+  for (const rot of [0, 1]) for (const order of [build, [...build].reverse(), big, chain]) {
     bs.forEach(b => { b.rot = rot; });
     pack(order);
-    const c = cost(plan({ ripup: false }));     // trials: one routing pass (the layout kept gets both)
-    if (!best || c < best.c) best = { c, sn: snap(), order, cols: bs.map(b => b.cols) };
-    step(++done, 6); await tick();
+    cands.push({ e: estimate(), sn: snap(), order });
+  }
+  step(1, 4); await tick();
+  // the two likeliest, routed
+  let best = null;
+  for (const c of cands.sort((a, b) => a.e - b.e).slice(0, 2)) {
+    put(c.sn);
+    const r = routed();
+    if (!best || r < best.c) best = { c: r, sn: c.sn, order: c.order };
   }
   put(best.sn);
-  // flip each end for end (inputs on the other side) where it routes better: tried — routed — only where
-  // its ways, straight from port to port, come out shorter that way round
+  step(2, 4); await tick();
+  // flip each end for end (inputs on the other side) where its ways come out shorter that way round; the
+  // lot routed once, kept if it's better
   const ls = links(), est = b => ls.reduce((a, n) => {
     if (n.from !== b && n.to !== b) return a;
     const p = n.from === 'IN' ? n.dock.at : shape(n.from).out[n.item], q = n.to === 'OUT' ? n.dock.at : shape(n.to).in[n.item];
     return p && q ? a + Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) : a;
   }, 0);
-  const flips = best.order.filter(b => { const e0 = est(b); b.rot = ((b.rot || 0) + 2) % 4; const e1 = est(b); b.rot = ((b.rot || 0) + 2) % 4; return e1 < e0 - 1; });
-  for (const [k, b] of flips.entries()) {
-    b.rot = ((b.rot || 0) + 2) % 4;
+  const flips = best.order.filter(b => { const e0 = est(b); b.rot = ((b.rot || 0) + 2) % 4; const e1 = est(b); if (e1 < e0 - 1) return true; b.rot = ((b.rot || 0) + 2) % 4; return false; });
+  if (flips.length) {
     pack(best.order);
-    const c = cost(plan({ ripup: false }));
-    if (c < best.c - 1e-6) best = { ...best, c, sn: snap() };
-    put(best.sn);
-    step(6 + k + 1, 6 + flips.length); await tick();
+    const r = routed();
+    if (r < best.c - 1e-6) best = { ...best, c: r, sn: snap() }; else put(best.sn);
   }
+  step(3, 4); await tick();
+  // With a fill limit it's over: the way that comes up last goes first — its blocks from where it starts
+  // to where it ends, each just after the blocks feeding it, side by side on a shelf at the floor's corner
+  // (its docks come in there) — then the next slowest, while it's late and it helps; judged on estimate,
+  // routed once to keep it
+  if (lim == null || !held) return;
+  let FA = guessed(startT), front = [], sn = null, order = best.order;
+  for (let round = 0; round < 4 && FA.t > lim; round++) {
+    const path = [];
+    let b = [...FA.done].reduce((m, x) => (!m || x[1] > m[1] ? x : m), null)?.[0];
+    for (let k = 0; b && k < 40 && !path.includes(b); k++) {
+      path.unshift(b);
+      const n = lk.filter(n => n.to === b && n.from !== 'IN' && n.from !== b)
+        .reduce((m, n) => { const a = (FA.done.get(n.from) || 0) + guess(n) / 10; return !m || a > m.a ? { n, a } : m; }, null);
+      b = n?.n.from;
+    }
+    const add = [];
+    path.filter(x => bs.includes(x)).forEach(x => { feeders(x).forEach(y => { if (!add.includes(y) && !front.includes(y)) add.push(y); }); if (!add.includes(x) && !front.includes(x)) add.push(x); });
+    if (!add.length) break;
+    const o = [...front, ...add, ...best.order.filter(x => !front.includes(x) && !add.includes(x))];
+    pack(o);
+    const F2 = guessed(startT);
+    if (!(F2.t < FA.t - 1)) break;
+    FA = F2; front = [...front, ...add]; sn = snap(); order = o;
+  }
+  if (sn) {
+    put(sn);
+    const r = routed();
+    if (r < best.c - 1e-6) best = { ...best, c: r, sn, order }; else put(best.sn);
+  }
+  step(4, 4); await tick();
 }
 
 // More than three floors on foundations this size: the smallest square floor that holds every line
