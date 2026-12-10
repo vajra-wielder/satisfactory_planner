@@ -254,8 +254,10 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   round it. Tidy lays everything out again — blocks too deep for a floor split
   across floors, packed in shelves with room for belts, in a few orders,
   lengthwise and turned sideways, each flipped end for end where it routes
-  better — and keeps the layout with the least belt, crossings, lifts and
-  floors (undo puts it back). On more than three floors it names the
+  better (tried where its ways come out shorter that way round) — and keeps
+  the layout with the least belt, crossings, lifts and floors (undo puts it
+  back). A big factory takes a while: its button says how far it's got, and
+  the page stays live. On more than three floors it names the
   smallest square floor that holds it on three or fewer, one click to use it.
   While you drag a block, its belts wait until you drop it
 - Manifolds that fill in your time: every machine takes a full stack of an
@@ -319,10 +321,16 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   machines. Opens in its own window, a factory a page, to print or keep beside the game
 - Pipes and power: pipes are planned to 90% of what they carry (270 of 300,
   540 of 600 m³/min). In the start-up, a fluid fills each machine's slots
-  (50 m³ in, 50 m³ out) from a pipe manifold that shares evenly. What a block
+  (50 m³ in, 50 m³ out) from a pipe manifold that shares evenly — with
+  mixed clocks, a branch for each clock behind a valve set to what its
+  machines take (else the faster ones wait on the slower ones' tanks). What a block
   makes and takes itself (a Blender's sulfuric acid) goes out of each row's
   end straight back into its own input pipe there — a short tee, not round
-  the block. A pipe going up climbs the head
+  the block. A loop nothing comes into from outside (canisters round
+  packagers and unpackagers) would never start from empty: it starts primed —
+  a stack in each of its machines, its belts carrying — and the guide says how
+  many that takes. Where two belts bring the same item into a block, it
+  takes from them in turn. A pipe going up climbs the head
   lift of what puts it out for free (a refinery, blender or packager, or an
   extractor on the factory's own nodes: 10 m), then gets a pump for each head lift it climbs
   (Mk.1 20 m, Mk.2 50 m), one riser's worth; a block with a fluid input is

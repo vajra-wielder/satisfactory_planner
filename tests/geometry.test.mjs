@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { design, parseSplit, splitBelt, splitSVG, streamCount, feedPattern,
-         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, planGroups, balancer, simulateFactory, groupSizes } from '../frontend/geometry.js';
+         bandStripes, bandScale, manifoldTree, groupTree, evenSplit, simulateFill, planGroups, balancer, simulateFactory, groupSizes, fluidTree } from '../frontend/geometry.js';
 
 // ── Belt splits ──
 const ev = t => { const v = Number(t); return Number.isFinite(v) ? v : null; };
@@ -249,6 +249,35 @@ test('a byproduct into its own input (a Blender\'s acid) comes up; one taken onl
   const feeds = [{ to: 0, item: 'i0', from: -1, rate: 240 }, ...blocks.slice(1).map((_, i) => ({ to: i + 1, item: `i${i + 1}`, from: i, share: 1, delay: 10, cap: 780 })),
     { to: -1, item: `i${n}`, from: n - 1, share: 1 }, { to: 10, item: 'x', from: 0, share: 1, delay: 30, cap: 780 }];
   assert.equal(simulateFactory(blocks, feeds).t, Infinity);
+});
+
+test('a loop with nothing from outside (canisters) never starts empty; primed — a stack in each of its machines — it does', () => {
+  // packagers fill canisters with water; unpackagers empty them: fuel out, canisters back
+  const pack = full => ({ n: 4, ins: [{ item: 'water', per: 60, hold: 50, fluid: true }, { item: 'can', per: 60, hold: 100, full }], outs: { pw: 60 }, outHold: { pw: 100 } });
+  const unp = full => ({ n: 4, ins: [{ item: 'pw', per: 60, hold: 100, full }], outs: { fuel: 60, can: 60 }, outHold: { fuel: 50, can: 100 } });
+  const feeds = [{ to: 0, item: 'water', from: -1, rate: 240, delay: 1 }, { to: 1, item: 'pw', from: 0, share: 1, delay: 10, cap: 480 },
+    { to: 0, item: 'can', from: 1, share: 1, delay: 10, cap: 480 }, { to: -1, item: 'fuel', from: 1, share: 1 }];
+  assert.equal(simulateFactory([pack(false), unp(false)], feeds, { max: 3600 }).t, Infinity);
+  assert.ok(isFinite(simulateFactory([pack(true), unp(true)], feeds, { max: 3600 }).t));
+});
+
+test('two backed-up belts into one block: taken from in turn, settled quickly (no flip-flopping between them)', () => {
+  const mk = { n: 4, ins: [{ item: 'ore', per: 30, hold: 100 }], outs: { x: 30 }, outHold: { x: 100 } };
+  const use = { n: 6, ins: [{ item: 'x', per: 20, hold: 100 }], outs: { y: 20 }, outHold: { y: 100 } };
+  const feeds = [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: 1, item: 'ore', from: -1, rate: 120 },
+    { to: 2, item: 'x', from: 0, share: 1, delay: 8, cap: 480 }, { to: 2, item: 'x', from: 1, share: 1, delay: 12, cap: 480 }, { to: -1, item: 'y', from: 2, share: 1 }];
+  const t0 = performance.now(), r = simulateFactory([mk, mk, use], feeds, { max: 3600 });
+  assert.ok(performance.now() - t0 < 500, 'quick');
+  assert.equal(r.done[0], Infinity, 'makes 240, 120 taken: the rest backs up and the makers slow — as in the game');
+});
+
+test('a pipe manifold with mixed clocks: a branch a clock behind a valve, so the faster machine isn\'t left waiting', () => {
+  // 12 at 30 m³/min and one at 34: shared evenly, the fast one would wait on twelve tanks filling at a trickle
+  const needs = [...Array(12).fill(30), 34], t = fluidTree(needs);
+  assert.equal(t.s.length, 2); assert.ok(t.s.every(g => g.valve > 0));
+  const r = simulateFactory([{ n: 13, w: needs.map(v => v / (394 / 13)), ins: [{ item: 'oil', per: 394 / 13, hold: 50, fluid: true }], outs: {} }],
+    [{ to: 0, item: 'oil', from: -1, rate: 394 }], { max: 3600 });
+  assert.ok(r.t < 60, String(r.t));
 });
 
 test('each machine at its own clock: what it takes and makes, and the slow one last', () => {

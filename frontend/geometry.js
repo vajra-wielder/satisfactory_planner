@@ -456,7 +456,7 @@ export function planGroups(n, inputs, limit, min = 1, opts = {}) {
  *  the average — 1 each if left out]}]; feeds: [{to (a block's index, or -1:
  *  away — a sink, storage, OUT), item, from (a block's index, or -1: from
  *  outside at `rate` /min from the start), share (of what `from` makes of it),
- *  rate (/min, when it all runs), delay, cap}].
+ *  rate (/min, when it all runs), delay, cap}]; an input with `full` starts with a stack in each machine.
  *  → {t: s until every machine runs at 100% for good, done: [s per block]} */
 export function simulateFactory(blocks, feeds, { max = 4 * 3600 } = {}) {
   const r = solveFactory(blocks, feeds, { max });
@@ -471,6 +471,15 @@ export function simulateFactory(blocks, feeds, { max = 4 * 3600 } = {}) {
 // sender); a splitter shares evenly among the outputs that can still take (a machine whose slot
 // isn't full takes all it's offered; a full one, what it uses). Done: the last moment any machine
 // runs short; never, if it settles with one still short.
+// A pipe manifold shares evenly among the machines that can still take. With mixed clocks, the faster
+// ones would wait on the slow ones' tanks filling (hours, when the difference is small): each clock gets
+// a branch of its own, behind a valve set to what its machines take
+export function fluidTree(needs) {
+  if (needs.length === 1) return { m: needs[0] };
+  const by = new Map();
+  needs.forEach(m => { const k = m.toFixed(4); if (!by.has(k)) by.set(k, []); by.get(k).push({ m }); });
+  return by.size === 1 ? { s: needs.map(m => ({ m })) } : { s: [...by.values()].map(ls => ({ s: ls, valve: ls.reduce((a, l) => a + l.m, 0) / 60 })) };
+}
 const FAST = 1e6;                    // a belt with no limit given: as good as instant
 const FULL = 0.999;                  // at 100%: to the planner's 0.1% (a loop of what a block makes itself creeps up to it)
 const NEAR = 0.05;                   // nothing is instant: a belt or pipe between blocks is 1 m at least
@@ -483,13 +492,13 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
         // a pipe manifold shares evenly among the machines that can still take; a belt one, from
         // the front, through its split
         const needs = w.map(v => x.per * v), sizes = x.sizes || [b.n];
-        tree = x.fluid ? (b.n > 1 ? { s: needs.map(m => ({ m })) } : { m: needs[0] })
+        tree = x.fluid ? fluidTree(needs)
           : sizes.length > 1 ? groupTree(needs, sizes).node : manifoldTree(needs);
       }
       const leaves = [];
       const walk = nd => { if (nd.m != null) { nd._b = 0; nd._in = 0; leaves.push(nd); } else nd.s.forEach(walk); };
       walk(tree);
-      leaves.forEach((l, i) => { l._i = i; l._hold = x.hold; });
+      leaves.forEach((l, i) => { l._i = i; l._hold = x.hold; if (x.full) l._b = x.hold; });   // full: primed, a stack each
       return { ...x, tree, leaves, db: new Float64Array(leaves.length) };
     });
     const outs = Object.entries(b.outs || {});
@@ -520,11 +529,13 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
     if (n.m != null) return (n._cap = n._b >= n._hold - 1e-9 ? run[n._i] * n.m / 60 : Infinity);
     let c = 0;
     for (const k of n.s) c += cap(k, run);
-    return (n._cap = c);
+    n._sum = c;
+    return (n._cap = n.valve != null ? Math.min(c, n.valve) : c);
   };
   const give = (n, f) => {
     if (n.m != null) { const t = Math.min(f, n._cap); n._in = t; return t; }
-    if (f >= n._cap - 1e-12) { let t = 0; for (const k of n.s) t += give(k, k._cap); return t; }
+    if (n.valve != null) f = Math.min(f, n.valve);           // a valve lets no more through than it's set to
+    if (f >= n._sum - 1e-12) { let t = 0; for (const k of n.s) t += give(k, k._cap); return t; }
     let left = f, open = n.s, taken = 0;
     for (;;) {
       const per = left / open.length, small = open.filter(k => k._cap < per - 1e-12);
@@ -597,9 +608,17 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       for (const l of x.leaves) l._in = 0;
       const took = give(x.tree, got);
       x.leaves.forEach((l, i) => { x.db[i] = l._in - run[i] * l.m / 60; if (l._b <= 1e-9 && x.db[i] < 0) x.db[i] = 0; });
+      // a merger takes from its belts in turn: an even share each, none more than it has
+      const tk = off.map(() => 0);
+      for (let left = took, open = off.map((_, j) => j); left > 1e-12 && open.length;) {
+        const per = left / open.length, small = open.filter(j => off[j] - tk[j] <= per + 1e-12);
+        if (!small.length) { open.forEach(j => { tk[j] += per; }); break; }
+        small.forEach(j => { left -= off[j] - tk[j]; tk[j] = off[j]; });
+        open = open.filter(j => !small.includes(j));
+      }
       x.fs.forEach((f, j) => {
         const was = f.took;
-        f.took = got > 0 ? took * off[j] / got : 0;
+        f.took = tk[j];
         if (f.from >= 0 && Math.abs(f.took - was) > 1e-9) B[f.from].dirty = true;   // what its sender may send changes
         // a belt backed up end to end moves as one: what's put on at its start comes off its end at once
         f.used = jammed(f) ? f.send : f.at;
