@@ -282,8 +282,15 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   splitting (a branch taking exactly what a Mk.1 carries, on a Mk.1: it takes
   its 60, the rest splits evenly). Between blocks: taking alike, a load
   balancer; in whole shares of up to 48, a ratio balancer (250 and 150: 1→8,
-  five outputs merged to one, three to the other); else Smart Splitters in a
-  chain, each block's overflow on to the next.
+  five outputs merged to one, three to the other); on a pipe, valves. Where
+  no balancer gives the shares exactly, Auto-lay and Tidy lay the maker out
+  as dedicated blocks — one for each block it feeds, each at the clock that
+  makes exactly what that block takes, all of it to that block (worked out
+  from the last lines back, so a dedicated taker is fed the same way) — a
+  machine or two more where rounding each to whole machines needs them, all
+  slower so the same is made (the summary says how many; power at each
+  block's clock). Nothing waits on another block's stacks: Rex Roar came up
+  in 15 min on Smart Splitter overflow chains, 3 min this way
   The split is laid out as a tree along the lane: the first splitter (and a
   loop's merger) at the lane's start, each further one at the start of the
   groups it serves, short belts overhead between them — far less belt than a

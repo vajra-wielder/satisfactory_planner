@@ -212,6 +212,11 @@ def _clean_layout(v):
                        **({"cols": int(max(1, _num(b.get("cols"), 1, 1)))} if b.get("cols") is not None else {}),
                        **({"sushi": True} if b.get("sushi") is True else {}),
                        **({"pin": True} if b.get("pin") is True else {}),       # Tidy leaves it where it is
+                       # a dedicated line: its own clock, all it makes of an item for one line
+                       **({"clock": round(min(250.0, max(1.0, _num(b.get("clock"), 100, 1))), 4)} if b.get("clock") is not None else {}),
+                       **({"ded": {str(k): (str(t) if isinstance(t, str) else [str(x) for x in t[:8]]) for k, t in list(b["ded"].items())[:8]
+                                   if isinstance(t, str) or isinstance(t, list)}} if isinstance(b.get("ded"), dict) else {}),
+                       **({"tag": str(b["tag"])[:40]} if isinstance(b.get("tag"), str) else {}),
                        "rot": int(_num(b.get("rot"), 0, 0)) % 4})
     out = {"floors": floors, "blocks": blocks[:500]}
     parts = v.get("parts")                       # what the layout takes to build besides the machines
