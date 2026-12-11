@@ -284,7 +284,10 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   starts once it holds what one craft takes of every input (its rate × the
   game's recipe time: 3 m³ of crude for a Refinery's Heavy Oil Residue, 36
   Quartz Crystal for a Crystal Oscillator), and what it makes comes out a
-  craft's time later (6 s; 120 s) — down a chain every stage adds its own
+  craft's time later (6 s; 120 s), at its own clock (power shards: at 250% a
+  craft takes 2/5 the time) and with its own output (somersloops: × 1 +
+  sloops / slots — a looped machine at the front of a manifold sends more
+  from the start) — down a chain every stage adds its own
   belt, wait and craft, and the whole factory, every chain at once, is solved
   together (Rex Roar at a 120 s limit: up in 3.6 min); what a block can't pass on
   backs up into its machines' output slots, a stack each, and a machine whose

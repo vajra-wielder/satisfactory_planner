@@ -105,8 +105,12 @@ function clocksOf(b) {
   if (!f || evenable(f)) { let o = ONES.get(n); if (!o) ONES.set(n, (o = Object.freeze(Array(n).fill(1)))); return o; }
   let L = LCLK.get(f);
   if (!L) {
-    const all = (f.layout?.length ? f.layout.flatMap(g => Array(g.count).fill(+g.clock_pct || 100)) : Array(f.machines_final).fill(+f.clock_pct || 100)).sort((x, y) => y - x);      // the fastest first on the lane or pipe: they fill first
-    LCLK.set(f, (L = { all, mean: all.reduce((a, v) => a + v, 0) / (all.length || 1) || 100, by: new Map() }));
+    // each machine: its clock, and what its somersloops make of its output (1 + sloops / slots)
+    const amp = g => 1 + (+g.sloops || 0) / (f.sloop_slots || 1);
+    const ms = (f.layout?.length ? f.layout.flatMap(g => Array(g.count).fill([+g.clock_pct || 100, amp(g)])) : Array(f.machines_final).fill([+f.clock_pct || 100, 1]))
+      .sort((x, y) => y[0] - x[0] || y[1] - x[1]);      // the fastest first on the lane or pipe: they fill first
+    const all = ms.map(m => m[0]), mk = ms.map(m => m[0] * m[1]);
+    LCLK.set(f, (L = { all, mk, mean: all.reduce((a, v) => a + v, 0) / (all.length || 1) || 100, mkMean: mk.reduce((a, v) => a + v, 0) / (mk.length || 1) || 100, by: new Map(), byO: new Map() }));
   }
   // where its machines start in the line's: after the blocks of the line before it (by id), worked out once
   // for the blocks as they stand
@@ -123,7 +127,15 @@ function clocksOf(b) {
   if (!w) {
     w = Object.freeze(Array.from({ length: n }, (_, i) => (L.all[Math.min(L.all.length - 1, before + i)] ?? L.mean) / L.mean));
     L.by.set(key, w);
+    L.byO.set(key, Object.freeze(Array.from({ length: n }, (_, i) => (L.mk[Math.min(L.mk.length - 1, before + i)] ?? L.mkMean) / L.mkMean)));
   }
+  return w;
+}
+// what each machine of a block makes against the line's average: its clock, and its somersloops
+function outsOf(b) {
+  const w = clocksOf(b), L = LCLK.get(lineOf(b.line));
+  if (!L || b.clock) return w;
+  for (const [k, v] of L.by) if (v === w) return L.byO.get(k);
   return w;
 }
 const clockSig = b => {
@@ -431,7 +443,8 @@ let DRAG = false;
 const lagOf = b => {
   const f = lineOf(b.line), c = CYCLES[b.line] ?? CYCLES[f?.recipe_key] ?? 0;
   if (!c) return 0;
-  const top = b.clock || Math.max(+f.clock_pct || 0, ...(f.layout || []).map(g => +g.clock_pct || 0)) || 100;
+  // its fastest machine's clock (power shards): at 250% a craft takes 2/5 the time; somersloops don't change it
+  const top = Math.max(...clocksOf(b)) * avgClock(f) || 100;
   return c * 100 / top;
 };
 // fixed: the splits held (Tidy trying layouts) — the start-up of the blocks where they now stand, on them
@@ -527,7 +540,7 @@ function factory(fixed = null) {
   const prefill = new Set();                  // what a block's machines start with a stack of: a loop's
   const spec = (b, lim) => {
     const f = lineOf(b.line), N = f.machines_final, sizes = split(b, lim).sizes, i = idx.get(b);
-    return { n: b.count, w: clocksOf(b), outs: Object.fromEntries(Object.entries(f.outputs || {}).map(([it, r]) => [it, r / N])),
+    return { n: b.count, w: clocksOf(b), wo: outsOf(b), outs: Object.fromEntries(Object.entries(f.outputs || {}).map(([it, r]) => [it, r / N])),
              outHold: Object.fromEntries(Object.keys(f.outputs || {}).map(it => [it, FLUIDS.has(it) ? 50 : STACKS[it] || 100])),
              ins: Object.entries(f.inputs || {}).filter(([, r]) => r > 0).map(([it, r]) => ({ item: it, per: r / N, hold: FLUIDS.has(it) ? 50 : STACKS[it] || 100, fluid: FLUIDS.has(it), sizes, full: prefill.has(`${i}|${it}`),
                req: (RECIPES[f.recipe_key]?.inputs?.[it] || 0) * (CYCLES[f.recipe_key] || 0) / 60 })) };   // what one craft takes: rate × its time

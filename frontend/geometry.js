@@ -511,7 +511,8 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       return { ...x, tree, leaves, db: new Float64Array(leaves.length) };
     });
     const outs = Object.entries(b.outs || {});
-    return { ...b, w, ins, outs, ob: Object.fromEntries(outs.map(([it]) => [it, 0])), dob: {}, run: new Float64Array(b.n), last: 0, short: false };
+    // wo: what each machine makes against the block's average — its clock, and its somersloops' boost
+    return { ...b, w, wo: b.wo || w, ins, outs, ob: Object.fromEntries(outs.map(([it]) => [it, 0])), dob: {}, run: new Float64Array(b.n), last: 0, short: false };
   });
   // the belts, in items a second: what each has sent and when (it arrives `delay` later); what waits
   // at its far end (q), at most a belt's worth (qcap: as many as it carries in its run)
@@ -606,7 +607,7 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       // its output slots full, and more made than can leave: it slows to what can
       let next = 1;
       for (const [it, per, sendable] of room) {
-        const made = b.w.reduce((a, v, i) => a + run[i] * v, 0) * per / 60;
+        const made = b.wo.reduce((a, v, i) => a + run[i] * v, 0) * per / 60;
         if (b.ob[it] >= capOf(b, it) - 1e-9 && made > sendable + 1e-12) next = Math.min(next, rOut * sendable / made);
       }
       if (next >= rOut - 1e-12) break;
@@ -650,7 +651,7 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
     // passes its part to the others (a splitter sends where it can); while its output slot has items in
     // it, as much as the belts take; what they can't, into the slot
     for (const [it, per, fs] of b.outF) {
-      const made = b.w.reduce((a, v, i) => a + run[i] * v, 0) * per / 60;
+      const made = b.wo.reduce((a, v, i) => a + run[i] * v, 0) * per / 60;
       const lim = fs.map(f => (jammed(f) ? Math.min(f.cap, f.took) : f.cap)), room2 = lim.reduce((a, v) => a + v, 0);
       const out = b.ob[it] > 1e-9 ? room2 : Math.min(made, room2);
       // splitters part it evenly among the belts that can take (a load balancer); belts ranked one after

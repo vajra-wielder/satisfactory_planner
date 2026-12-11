@@ -224,6 +224,15 @@ test('a factory comes up stage by stage: a block waits for the one upstream, and
   const one = { n: 1, ins: [{ item: 'ore', per: 60, hold: 100, req: 10 }], outs: { ingot: 60 }, outHold: { ingot: 100 } };
   const st = simulateFactory([one], [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: -1, item: 'ingot', from: 0, share: 1 }]);
   assert.ok(Math.abs(st.t - 5) <= 0.1, `at 120/min, 10 in 5 s: ${st.t}`);
+  // somersloops: a machine's output against the block's (wo), its input still by its clock — the looped
+  // machine at the front of the manifold, the one that runs first, sends more from the start
+  const amp = wo => ({ n: 4, ins: [{ item: 'ore', per: 30, hold: 100 }], outs: { ingot: 30 }, outHold: { ingot: 100 }, wo });
+  const user = { n: 1, ins: [{ item: 'ingot', per: 100, hold: 100 }], outs: { rod: 100 }, outHold: { rod: 100 } };
+  const two = [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: 1, item: 'ingot', from: 0, share: 5 / 6 }, { to: -1, item: 'ingot', from: 0, share: 1 / 6 },
+               { to: -1, item: 'rod', from: 1, share: 1 }];
+  const front = simulateFactory([amp([2.5, 0.5, 0.5, 0.5]), user], two), back = simulateFactory([amp([0.5, 0.5, 0.5, 2.5]), user], two);
+  assert.ok(front.done[1] < back.done[1] - 1, `looped first: ${front.done[1]} < ${back.done[1]}`);
+  assert.ok(front.done[1] < 5, `the looped machine at the front (75/min of the 105 made from the start) covers it at once: ${front.done[1]}`);
   // short of what it takes: never
   assert.equal(simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 100 }, { to: -1, item: 'ingot', from: 0, share: 1 }], { max: 600 }).t, Infinity);
 });
