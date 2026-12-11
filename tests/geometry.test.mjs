@@ -220,6 +220,10 @@ test('a factory comes up stage by stage: a block waits for the one upstream, and
   assert.ok(c3.done[1] >= 12 - 1e-6 && c3.done[2] >= 26 - 1e-6 && c3.t === Math.max(...c3.done), JSON.stringify(c3));
   const noLag = simulateFactory([ex(smelt, 4), ex(rods, 8), screws], chain.map(f => ({ ...f, lag: 0 })));
   assert.ok(Math.abs(c3.done[2] - noLag.done[2] - 6) <= 1, `both batches add: ${c3.done[2]} vs ${noLag.done[2]}`);
+  // a machine starts once it holds what one craft takes (not a stack): 10 a craft at 60/min in, 10 s
+  const one = { n: 1, ins: [{ item: 'ore', per: 60, hold: 100, req: 10 }], outs: { ingot: 60 }, outHold: { ingot: 100 } };
+  const st = simulateFactory([one], [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: -1, item: 'ingot', from: 0, share: 1 }]);
+  assert.ok(Math.abs(st.t - 5) <= 0.1, `at 120/min, 10 in 5 s: ${st.t}`);
   // short of what it takes: never
   assert.equal(simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 100 }, { to: -1, item: 'ingot', from: 0, share: 1 }], { max: 600 }).t, Infinity);
 });

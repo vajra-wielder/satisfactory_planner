@@ -37,7 +37,7 @@
  * Saved with the factory (SC.floor_layout): undoable, saved by itself, never
  * re-solved for.
  */
-import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, CYCLES, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics, setResult, fetchScenario } from './state.js';
+import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, CYCLES, RECIPES, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics, setResult, fetchScenario } from './state.js';
 import { itemColor, manifoldTree, feedTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
 import { carrier as carrier0, ordered, rname } from './ui.js';
 
@@ -529,7 +529,8 @@ function factory(fixed = null) {
     const f = lineOf(b.line), N = f.machines_final, sizes = split(b, lim).sizes, i = idx.get(b);
     return { n: b.count, w: clocksOf(b), outs: Object.fromEntries(Object.entries(f.outputs || {}).map(([it, r]) => [it, r / N])),
              outHold: Object.fromEntries(Object.keys(f.outputs || {}).map(it => [it, FLUIDS.has(it) ? 50 : STACKS[it] || 100])),
-             ins: Object.entries(f.inputs || {}).filter(([, r]) => r > 0).map(([it, r]) => ({ item: it, per: r / N, hold: FLUIDS.has(it) ? 50 : STACKS[it] || 100, fluid: FLUIDS.has(it), sizes, full: prefill.has(`${i}|${it}`) })) };
+             ins: Object.entries(f.inputs || {}).filter(([, r]) => r > 0).map(([it, r]) => ({ item: it, per: r / N, hold: FLUIDS.has(it) ? 50 : STACKS[it] || 100, fluid: FLUIDS.has(it), sizes, full: prefill.has(`${i}|${it}`),
+               req: (RECIPES[f.recipe_key]?.inputs?.[it] || 0) * (CYCLES[f.recipe_key] || 0) / 60 })) };   // what one craft takes: rate × its time
   };
   const budget = new Map(bs.map(b => [b, fixed ? fixed.get(b) ?? lim : lim]));
   let res = null;

@@ -507,7 +507,7 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       const leaves = [];
       const walk = nd => { if (nd.m != null) { nd._b = 0; nd._in = 0; leaves.push(nd); } else nd.s.forEach(walk); };
       walk(tree);
-      leaves.forEach((l, i) => { l._i = i; l._hold = x.hold; if (x.full) l._b = x.hold; });   // full: primed, a stack each
+      leaves.forEach((l, i) => { l._i = i; l._hold = x.hold; if (x.full) l._b = x.hold; l._req = x.req || 0; l._on = !(l._req > 0) || !!x.full; });   // full: primed, a stack each
       return { ...x, tree, leaves, db: new Float64Array(leaves.length) };
     });
     const outs = Object.entries(b.outs || {});
@@ -590,6 +590,8 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
     let rOut = 1;
     for (let pass = 0; pass < 4; pass++) {
       run.fill(Math.min(1, rOut));
+      // a machine starts once it holds what one craft takes of every input (req): till then it only takes
+      for (const x of b.ins) for (const l of x.leaves) if (!l._on) { if (l._b >= l._req - 1e-9) l._on = true; else run[l._i] = 0; }
       // a machine runs as far as its scarcest input lets it: a slot with items in it, fully; an empty one,
       // as far as what reaches it (with several inputs, again while one slowing a machine changes another's share)
       for (let k = 0, moved = true; moved && k < (b.ins.length > 1 ? 4 : 1); k++) {
@@ -682,6 +684,7 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
     let nx = Infinity;
     for (const x of b.ins) x.leaves.forEach((l, i) => {
       const d = x.db[i];
+      if (d > 1e-12 && !l._on && l._b < l._req) nx = Math.min(nx, (l._req - l._b) / d);     // enough for its first craft
       if (d > 1e-12 && l._b < x.hold - 1e-9) nx = Math.min(nx, (x.hold - l._b) / d);
       else if (d < -1e-12 && l._b > 1e-9) nx = Math.min(nx, l._b / -d);
     });
