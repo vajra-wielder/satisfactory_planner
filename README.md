@@ -273,14 +273,18 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   uses would never fill to its end (a loop that only just carries enough, as
   on Rex Roar): those blocks and what holds them up go on finer splits, step
   by step, while each step cuts the start-up by a fifth (Rex Roar: up in about
-  2 min, not never). Set Fill within (seconds) and the whole factory is
+  3.4 min, not never). Set Fill within (seconds) and the whole factory is
   solved exactly from empty, event to event (rates are constant between a slot
   filling or emptying and items reaching a belt's end, so each stretch is a
   line, not a step), stage by stage — each block fills only as fast as the
   blocks feeding it come up, and only once their items have come down the
   belt or pipe (its routed length, 1 m at least — nothing is instant — over
   how fast it moves: a belt's speed; a pipe, its flow full over the 1.327 m³ a
-  metre holds, about 3.8 m/s at 300 m³/min and 7.5 m/s at 600); what a block can't pass on
+  metre holds, about 3.8 m/s at 300 m³/min and 7.5 m/s at 600), and only a
+  batch after its machines start (the game's recipe time at their clock: 6 s
+  for a Refinery's Heavy Oil Residue) — down a chain every stage adds its own
+  belt and batch, and the whole factory, every chain at once, is solved
+  together (Rex Roar at a 120 s limit: up in 2.2 min); what a block can't pass on
   backs up into its machines' output slots, a stack each, and a machine whose
   slot is full stops — and every block splits itself so that all of it is at
   100% (to 0.1%) within your time: the cheapest split that does (fewest splitters and

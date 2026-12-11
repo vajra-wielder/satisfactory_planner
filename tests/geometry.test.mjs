@@ -211,6 +211,15 @@ test('a factory comes up stage by stage: a block waits for the one upstream, and
   // 60 m of Mk.1 belt (1.2 m/s) between them: the rods start 50 s later
   const far = simulateFactory([ex(smelt, 4), ex(rods, 8)], feeds.map(f => (f.item === 'ingot' ? { ...f, delay: 50 } : f)));
   assert.ok(Math.abs(far.done[1] - 50) <= 2, JSON.stringify(far));
+  // and each block's batch time on top (smelting 2 s, rods 4 s): what it makes comes out a batch after it
+  // starts — down a chain every stage adds its own, belt and batch
+  const screws = { n: 8, ins: [{ item: 'rod', per: 10, hold: 100, sizes: Array(8).fill(1) }], outs: { screw: 40 }, outHold: { screw: 500 } };
+  const chain = [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: 1, item: 'ingot', from: 0, share: 1, delay: 10, lag: 2 },
+                 { to: 2, item: 'rod', from: 1, share: 2 / 3, delay: 10, lag: 4 }, { to: -1, item: 'rod', from: 1, share: 1 / 3 }, { to: -1, item: 'screw', from: 2, share: 1 }];
+  const c3 = simulateFactory([ex(smelt, 4), ex(rods, 8), screws], chain);
+  assert.ok(c3.done[1] >= 12 - 1e-6 && c3.done[2] >= 26 - 1e-6 && c3.t === Math.max(...c3.done), JSON.stringify(c3));
+  const noLag = simulateFactory([ex(smelt, 4), ex(rods, 8), screws], chain.map(f => ({ ...f, lag: 0 })));
+  assert.ok(Math.abs(c3.done[2] - noLag.done[2] - 6) <= 1, `both batches add: ${c3.done[2]} vs ${noLag.done[2]}`);
   // short of what it takes: never
   assert.equal(simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 100 }, { to: -1, item: 'ingot', from: 0, share: 1 }], { max: 600 }).t, Infinity);
 });

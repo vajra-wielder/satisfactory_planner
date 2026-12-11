@@ -517,7 +517,8 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
   // at its far end (q), at most a belt's worth (qcap: as many as it carries in its run)
   const F = feeds.map((f, i) => {
     const cap = f.cap != null && isFinite(f.cap) ? f.cap / 60 : FAST, delay = f.from >= 0 && f.to >= 0 ? Math.max(f.delay || 0, NEAR) : f.delay || 0;
-    return { ...f, i, delay, cap, q: 0, dq: 0, qcap: cap * delay, took: 0, send: 0,
+    // lag: the sender's batch time — what it makes comes out that long after it starts (not on the belt)
+    return { ...f, i, delay, lag: f.lag || 0, cap, q: 0, dq: 0, qcap: cap * delay, took: 0, send: 0,
              hist: [[0, f.from < 0 ? (f.rate || 0) / 60 : 0]], p: 0, at: 0 };
   });
   B.forEach((b, bi) => {
@@ -530,8 +531,9 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
   B.forEach((_, bi) => visit(bi));
   // what reaches the far end now: time only goes forward, so each belt keeps its place in what it sent
   const arrival = (f, t) => {
-    while (f.p + 1 < f.hist.length && f.hist[f.p + 1][0] + f.delay <= t + 1e-9) f.p++;
-    return f.hist[f.p][0] + f.delay <= t + 1e-9 ? f.hist[f.p][1] : 0;
+    const d = f.delay + f.lag;
+    while (f.p + 1 < f.hist.length && f.hist[f.p + 1][0] + d <= t + 1e-9) f.p++;
+    return f.hist[f.p][0] + d <= t + 1e-9 ? f.hist[f.p][1] : 0;
   };
   // what a part of a tree can take: a machine whose slot isn't full, all it's offered; a full one, what it uses
   const cap = (n, run) => {
@@ -706,7 +708,7 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
     for (const b of B) if (b.next < T) T = b.next;
     for (const f of F) {
       if (f.nextQ < T) T = f.nextQ;
-      for (let k = f.p; k < f.hist.length; k++) if (f.hist[k][0] + f.delay > t + 1e-9) { T = Math.min(T, f.hist[k][0] + f.delay); break; }
+      for (let k = f.p; k < f.hist.length; k++) if (f.hist[k][0] + f.delay + f.lag > t + 1e-9) { T = Math.min(T, f.hist[k][0] + f.delay + f.lag); break; }
     }
     if (!isFinite(T)) return settle();                // nothing changes from here on
     T = Math.max(T, t + 1e-9);

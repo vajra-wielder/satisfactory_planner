@@ -75,6 +75,8 @@ export let FLUIDS = new Set();
 export let MACHINE_SIZE = {};
 // Items per stack (100 when not listed)
 export let STACKS = {};
+// Seconds a recipe's batch takes at 100%
+export let CYCLES = {};
 export let LOGISTICS = {};
 export let HEAD_LIFT = {};             // how far a machine's fluid output climbs with no pump
 export const setLogistics = v => { LOGISTICS = v || {}; };
@@ -87,6 +89,7 @@ export function setExtractors(b) {
   if (b.fluids) FLUIDS = new Set(b.fluids);
   if (b.machine_size) MACHINE_SIZE = b.machine_size;
   if (b.stacks) STACKS = b.stacks;
+  if (b.cycles) CYCLES = b.cycles;
   if (b.logistics) LOGISTICS = b.logistics;
   if (b.head_lift) HEAD_LIFT = b.head_lift;
 }

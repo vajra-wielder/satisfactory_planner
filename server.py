@@ -122,6 +122,7 @@ def _build_boot_bytes():
         "machine_size": {m: v.get("size_m") for m, v in MACHINE_META.items() if v.get("size_m")},
         "head_lift":    {m: v["head_lift_m"] for m, v in MACHINE_META.items() if v.get("head_lift_m")},
         "stacks":       network.STACK,
+        "cycles":       network.CYCLE,          # a recipe's batch time: its first output comes out this long after it starts
         "logistics":    _logistics(),           # belts, lifts, pipes, splitters, pumps: what they take to build, how fast belts run
     }, default=str).encode()
 

@@ -37,7 +37,7 @@
  * Saved with the factory (SC.floor_layout): undoable, saved by itself, never
  * re-solved for.
  */
-import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics, setResult, fetchScenario } from './state.js';
+import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, CYCLES, LOGISTICS, PROGRESS, TRANSPORT, BUILT, HEAD_LIFT, mCol, MABBR, setLogistics, setResult, fetchScenario } from './state.js';
 import { itemColor, manifoldTree, feedTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
 import { carrier as carrier0, ordered, rname } from './ui.js';
 
@@ -427,6 +427,13 @@ const guess = n => {
 };
 let FROZEN = null;                           // while Tidy tries layouts, or a block is dragged: the splits as they were
 let DRAG = false;
+// a block's first batch: what it makes comes out a batch's time after it starts (its fastest machine's)
+const lagOf = b => {
+  const f = lineOf(b.line), c = CYCLES[b.line] ?? CYCLES[f?.recipe_key] ?? 0;
+  if (!c) return 0;
+  const top = b.clock || Math.max(+f.clock_pct || 0, ...(f.layout || []).map(g => +g.clock_pct || 0)) || 100;
+  return c * 100 / top;
+};
 // fixed: the splits held (Tidy trying layouts) — the start-up of the blocks where they now stand, on them
 function factory(fixed = null) {
   if (FROZEN && !fixed) return FROZEN;
@@ -441,7 +448,8 @@ function factory(fixed = null) {
   const feeds = links().map(n => {
     const cr = carrier(n.item, n.rate);
     return { to: n.to === 'OUT' ? -1 : idx.get(n.to), item: n.item, from: n.from === 'IN' ? -1 : idx.get(n.from), rate: n.rate,
-             share: n.from === 'IN' ? 0 : n.rate / (made(n.from, n.item) || 1), cap: (cr.cap || Infinity) * (cr.n || 1), delay: travel(n, cr) };
+             share: n.from === 'IN' ? 0 : n.rate / (made(n.from, n.item) || 1), cap: (cr.cap || Infinity) * (cr.n || 1), delay: travel(n, cr),
+             lag: n.from === 'IN' ? 0 : lagOf(n.from) };
   });
   // a dedicated line (all it makes of this goes here) merged with a shared one — an overflow, an import:
   // a priority merger, the dedicated line first, so it's used up and never held back
@@ -513,7 +521,7 @@ function factory(fixed = null) {
     const fs = feeds.filter(f => f.from === i && f.item === it);
     if (!FLUIDS.has(it) && fs.some(f => f.to >= 0) && fs.some(f => f.to < 0)) over.push({ b, item: it });
   }));
-  key += '|' + feeds.map(f => f.delay).join(',');
+  key += '|' + feeds.map(f => f.delay + f.lag).join(',');
   if (per.has(key)) return per.get(key);
   const nWays = feeds.length;
   const prefill = new Set();                  // what a block's machines start with a stack of: a loop's
@@ -562,7 +570,7 @@ function factory(fixed = null) {
     const late = new Set(), up = i => {
       if (late.has(i)) return;
       late.add(i);
-      const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay > (res.done[m.from] || 0) + m.delay ? f : m), null);
+      const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay + f.lag > (res.done[m.from] || 0) + m.delay + m.lag ? f : m), null);
       if (f && res.done[f.from] > 0) up(f.from);
     };
     bs.forEach((_, i) => { if (res.done[i] > lim) up(i); });
@@ -582,7 +590,7 @@ function factory(fixed = null) {
         if (late.has(i)) return;
         late.add(i);
         ups[i].forEach(f => { if (!(res.done[f.from] > 0) || !isFinite(res.done[f.from])) up(f.from); });
-        const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay > (res.done[m.from] || 0) + m.delay ? f : m), null);
+        const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay + f.lag > (res.done[m.from] || 0) + m.delay + m.lag ? f : m), null);
         if (f) up(f.from);
       };
       bs.forEach((_, i) => { if (!isFinite(res.done[i])) up(i); });
@@ -603,7 +611,7 @@ function factory(fixed = null) {
       const goal = res.t * 0.5, late = new Set(), was = new Map(budget), up = i => {
         if (late.has(i)) return;
         late.add(i);
-        const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay > (res.done[m.from] || 0) + m.delay ? f : m), null);
+        const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay + f.lag > (res.done[m.from] || 0) + m.delay + m.lag ? f : m), null);
         if (f && res.done[f.from] > 0) up(f.from);
       };
       bs.forEach((_, i) => { if (res.done[i] > goal) up(i); });
