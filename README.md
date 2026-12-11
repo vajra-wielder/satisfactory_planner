@@ -262,7 +262,8 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   it — then the next slowest. Every layout is judged first by estimate (each
   way straight from port to port, and the start-up on those lengths: a
   moment each), and only the best few are routed — Rex Roar, 1,100 machines,
-  in about 8 s (it was 85 s), up in 1.8 min (it was 2.9). Its button says how
+  in about 8 s (it was 85 s), up in 1.9 min (it was 2.9) on 26 km of belt.
+  Power isn't laid out: it goes by wire, not belt. Its button says how
   far it's got, and the page stays live. On more than three floors it names the
   smallest square floor that holds it on three or fewer, one click to use it.
   While you drag a block, its belts wait until you drop it

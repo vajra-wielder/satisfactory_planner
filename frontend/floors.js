@@ -82,7 +82,10 @@ function changed() {
 const LMEMO = new WeakMap();                 // the plan's lines in build order, once per plan
 const lines = () => {
   if (!RESULT) return [];
-  if (!LMEMO.has(RESULT)) LMEMO.set(RESULT, ordered((RESULT.flows || []).filter(f => f.machines_final > 0)));
+  // power goes by wire, not belt: not an input or output here
+  const noPower = f => (f.outputs?.Power != null || f.inputs?.Power != null
+    ? { ...f, outputs: Object.fromEntries(Object.entries(f.outputs || {}).filter(([k]) => k !== 'Power')), inputs: Object.fromEntries(Object.entries(f.inputs || {}).filter(([k]) => k !== 'Power')) } : f);
+  if (!LMEMO.has(RESULT)) LMEMO.set(RESULT, ordered((RESULT.flows || []).filter(f => f.machines_final > 0).map(noPower)));
   return LMEMO.get(RESULT);
 };
 const lineOf = key => lines().find(f => f.recipe_key === key);
