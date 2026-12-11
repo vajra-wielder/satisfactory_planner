@@ -573,6 +573,52 @@ function factory(fixed = null) {
     });
     if (!moved) break;
   }
+  // no limit, and some never come up (a long manifold on a loop that only just carries enough): those and
+  // what holds them up on finer splits, step by step, till every one does — the fewest splitters that make it
+  const stuck = lim == null && !fixed && res && !isFinite(res.t);
+  if (stuck) {
+    for (let k = 0; k < 24 && !isFinite(res.t); k++) {
+      const late = new Set(), up = i => {
+        if (late.has(i)) return;
+        late.add(i);
+        ups[i].forEach(f => { if (!(res.done[f.from] > 0) || !isFinite(res.done[f.from])) up(f.from); });
+        const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay > (res.done[m.from] || 0) + m.delay ? f : m), null);
+        if (f) up(f.from);
+      };
+      bs.forEach((_, i) => { if (!isFinite(res.done[i])) up(i); });
+      let moved = false;
+      late.forEach(i => {
+        const b = bs[i], cur = budget.get(b), own = split(b, cur).t, next = cur == null ? (isFinite(own) ? own * 0.5 - 1 : 600) : Math.max(0, Math.min(cur, isFinite(own) ? own : cur) * 0.5 - 1);
+        if (cur == null || next < cur - 1e-9) { budget.set(b, next < 2 ? 0 : next); moved = true; }
+      });
+      if (!moved) break;
+      res = sim(4 * 3600);
+    }
+    if (!isFinite(res.t)) never = true;
+  }
+  // and once it does (barely, on a loop like that): the slowest way on finer splits while each step still cuts
+  // the start-up by a fifth or more — past that, more splitters buy little
+  if (stuck && isFinite(res.t)) {
+    for (let k = 0; k < 24; k++) {
+      const goal = res.t * 0.5, late = new Set(), was = new Map(budget), up = i => {
+        if (late.has(i)) return;
+        late.add(i);
+        const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay > (res.done[m.from] || 0) + m.delay ? f : m), null);
+        if (f && res.done[f.from] > 0) up(f.from);
+      };
+      bs.forEach((_, i) => { if (res.done[i] > goal) up(i); });
+      let moved = false;
+      late.forEach(i => {
+        const b = bs[i], cur = budget.get(b), own = split(b, cur).t, top = cur == null ? own : Math.min(cur, own);
+        const next = isFinite(top) ? Math.max(0, top * 0.5 - 1) : goal;
+        if (cur == null || next < cur - 1e-9) { budget.set(b, next < 2 ? 0 : next); moved = true; }
+      });
+      if (!moved) break;
+      const r2 = sim(4 * 3600);
+      if (!(r2.t < res.t * 0.8)) { was.forEach((v, b) => budget.set(b, v)); break; }
+      res = r2;
+    }
+  }
   const specs = () => bs.map(b => spec(b, budget.get(b)));
   if (!res || !isFinite(res.t)) res = simulateFactory(specs(), feeds, { max: 4 * 3600 });
   const out = { t: res.t, done: new Map(bs.map((b, i) => [b, res.done[i]])), budget, fastest: lim != null && isFinite(res.t) && res.t > lim, seeds, prio, over, dist,

@@ -1457,7 +1457,7 @@ SUITES.improve = async ({ B, api, chromium, stop, log }) => {
       const total = +(await first.locator('b').innerText()).split('/')[1];
       await first.dragTo(page.locator('#fl-svg'), { targetPosition: { x: 80, y: 80 } }); await sleep(400);
       assert.equal(await page.locator('#fl-svg .fl-b').count(), 1, 'a block');
-      assert.equal(await page.locator('#fl-svg .fl-b rect[rx]').count(), total, 'a machine each, at its footprint');
+      assert.equal(await page.locator('#fl-svg .fl-b rect[rx]:not(.fl-bal)').count(), total, 'a machine each, at its footprint');
       assert.match(await first.locator('b').innerText(), new RegExp(`^${total}/${total}$`));
       // fewer in this block: the rest are not placed — dropped again, they are
       if (total > 1) {

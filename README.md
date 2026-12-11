@@ -269,7 +269,11 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   While you drag a block, its belts wait until you drop it
 - Manifolds that fill in your time: every machine takes a full stack of an
   input before it passes any on, so a manifold fills from the front and the
-  last machine waits. Set Fill within (seconds) and the whole factory is
+  last machine waits. With no Fill within, a manifold fed only just what it
+  uses would never fill to its end (a loop that only just carries enough, as
+  on Rex Roar): those blocks and what holds them up go on finer splits, step
+  by step, while each step cuts the start-up by a fifth (Rex Roar: up in about
+  2 min, not never). Set Fill within (seconds) and the whole factory is
   solved exactly from empty, event to event (rates are constant between a slot
   filling or emptying and items reaching a belt's end, so each stretch is a
   line, not a step), stage by stage — each block fills only as fast as the
