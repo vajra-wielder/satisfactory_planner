@@ -507,7 +507,8 @@ function solveFactory(blocks, feeds, { max = 4 * 3600, events = 200000 } = {}) {
       const leaves = [];
       const walk = nd => { if (nd.m != null) { nd._b = 0; nd._in = 0; leaves.push(nd); } else nd.s.forEach(walk); };
       walk(tree);
-      leaves.forEach((l, i) => { l._i = i; l._hold = x.hold; if (x.full) l._b = x.hold; l._req = x.req || 0; l._on = !(l._req > 0) || !!x.full; });   // full: primed, a stack each
+      // full: primed, a stack each; prime: loaded by hand with that much each (crafts' worth) before it starts
+      leaves.forEach((l, i) => { l._i = i; l._hold = x.hold; if (x.full) l._b = x.hold; else if (x.prime > 0) l._b = Math.min(x.hold, x.prime); l._req = x.req || 0; l._on = !(l._req > 0) || l._b >= l._req - 1e-9; });
       return { ...x, tree, leaves, db: new Float64Array(leaves.length) };
     });
     const outs = Object.entries(b.outs || {});

@@ -448,10 +448,10 @@ const lagOf = b => {
   return c * 100 / top;
 };
 // fixed: the splits held (Tidy trying layouts) — the start-up of the blocks where they now stand, on them
-function factory(fixed = null) {
+function factory(fixed = null, fixedPrime = null) {
   if (FROZEN && !fixed) return FROZEN;
   const L = layout(), bs = L.blocks.filter(b => lineOf(b.line)), lim = L.fill_limit > 0 ? L.fill_limit : null;
-  if (!RESULT || !bs.length) return { t: 0, done: new Map(), budget: new Map(), fastest: false, seeds: [], prio: [], over: [], dist: [], limits: new Map() };
+  if (!RESULT || !bs.length) return { t: 0, done: new Map(), budget: new Map(), fastest: false, seeds: [], prio: [], over: [], dist: [], limits: new Map(), primed: new Map(), loads: [] };
   let key = [lim, fixed ? 'fixed' : '', ...bs.map(b => `${b.id}:${b.line}:${b.count}:${b.sushi ? 1 : 0}:${b.floor}:${clockSig(b)}`)].join('|');
   const per = FMEMO.get(RESULT) || new Map();
   FMEMO.set(RESULT, per);
@@ -534,16 +534,18 @@ function factory(fixed = null) {
     const fs = feeds.filter(f => f.from === i && f.item === it);
     if (!FLUIDS.has(it) && fs.some(f => f.to >= 0) && fs.some(f => f.to < 0)) over.push({ b, item: it });
   }));
-  key += '|' + feeds.map(f => f.delay + f.lag).join(',');
+  key += '|' + feeds.map(f => f.delay + f.lag).join(',') + '|' + [...(fixedPrime || [])].join(';');
   if (per.has(key)) return per.get(key);
   const nWays = feeds.length;
   const prefill = new Set();                  // what a block's machines start with a stack of: a loop's
+  const primed = new Map(fixedPrime || []);   // a slow line loaded by hand: crafts' worth a machine, by block index
+  const reqOf = (f, it) => (RECIPES[f.recipe_key]?.inputs?.[it] || 0) * (CYCLES[f.recipe_key] || 0) / 60;   // what one craft takes: rate × its time
   const spec = (b, lim) => {
     const f = lineOf(b.line), N = f.machines_final, sizes = split(b, lim).sizes, i = idx.get(b);
     return { n: b.count, w: clocksOf(b), wo: outsOf(b), outs: Object.fromEntries(Object.entries(f.outputs || {}).map(([it, r]) => [it, r / N])),
              outHold: Object.fromEntries(Object.keys(f.outputs || {}).map(it => [it, FLUIDS.has(it) ? 50 : STACKS[it] || 100])),
              ins: Object.entries(f.inputs || {}).filter(([, r]) => r > 0).map(([it, r]) => ({ item: it, per: r / N, hold: FLUIDS.has(it) ? 50 : STACKS[it] || 100, fluid: FLUIDS.has(it), sizes, full: prefill.has(`${i}|${it}`),
-               req: (RECIPES[f.recipe_key]?.inputs?.[it] || 0) * (CYCLES[f.recipe_key] || 0) / 60 })) };   // what one craft takes: rate × its time
+               req: reqOf(f, it), prime: (primed.get(i) || 0) * reqOf(f, it) })) };
   };
   const budget = new Map(bs.map(b => [b, fixed ? fixed.get(b) ?? lim : lim]));
   let res = null;
@@ -641,9 +643,34 @@ function factory(fixed = null) {
       res = r2;
     }
   }
+  // still late on its finest splits (or, with no limit, slow): the line that comes up last loaded by hand — a
+  // craft's worth in each machine, then twice that, and so on to a stack — or else the one holding it up,
+  // kept while each step brings the start-up on 5 s or more
+  if (!fixedPrime && !isFinite(res?.t) && !never && lim != null) res = sim(4 * 3600);   // (it was run only to the limit, or not at all)
+  if (!fixedPrime && res && isFinite(res.t) && (lim == null || res.t > lim)) {
+    // (solids only: a fluid can't be loaded by hand, so a line taking one isn't)
+    const most = i => { const f = lineOf(bs[i].line); if (Object.keys(f.inputs || {}).some(it => FLUIDS.has(it))) return 0; return Math.min(...Object.keys(f.inputs || {}).filter(it => reqOf(f, it) > 0).map(it => Math.floor((FLUIDS.has(it) ? 50 : STACKS[it] || 100) / reqOf(f, it)))); };
+    for (let k = 0; k < 24 && (lim == null || res.t > lim); k++) {
+      let i = res.done.reduce((m, d, j) => (d > res.done[m] ? j : m), 0), ok = false;
+      for (let hop = 0; hop < 6 && i != null && !ok; hop++) {
+        const c = primed.get(i) || 0, top = most(i);
+        // one craft may run out before its supply comes: then two, four… before looking further up
+        for (let n = c ? c * 2 : 1; isFinite(top) && n <= top && !ok; n = n * 2 > top && n < top ? top : n * 2) {
+          primed.set(i, n);
+          const r2 = sim(4 * 3600);
+          if (r2.t < res.t - 5) { res = r2; ok = true; }
+        }
+        if (!ok) { if (c) primed.set(i, c); else primed.delete(i); }
+        if (!ok) { const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay + f.lag > (res.done[m.from] || 0) + m.delay + m.lag ? f : m), null); i = f?.from; }
+      }
+      if (!ok) break;
+    }
+  }
+  // what's loaded by hand, item by item
+  const loads = [...primed].map(([i, c]) => { const b = bs[i], f = lineOf(b.line); return { b, crafts: c, items: Object.fromEntries(Object.keys(f.inputs || {}).filter(it => reqOf(f, it) > 0).map(it => [it, Math.ceil(c * reqOf(f, it) * b.count)])) }; });
   const specs = () => bs.map(b => spec(b, budget.get(b)));
   if (!res || !isFinite(res.t)) res = simulateFactory(specs(), feeds, { max: 4 * 3600 });
-  const out = { t: res.t, done: new Map(bs.map((b, i) => [b, res.done[i]])), budget, fastest: lim != null && isFinite(res.t) && res.t > lim, seeds, prio, over, dist,
+  const out = { t: res.t, done: new Map(bs.map((b, i) => [b, res.done[i]])), budget, fastest: lim != null && isFinite(res.t) && res.t > lim, seeds, prio, over, dist, primed, loads,
                 limits: new Map(dist.flatMap(x => x.legs || [])) };
   if (per.size > 50) per.clear();
   per.set(key, out);
@@ -1182,7 +1209,7 @@ async function lay(L, f0, bs, step) {
   // and with a fill limit how soon it comes up on those lengths — in moments; routed only for the
   // finalists. Routing is what takes the time (seconds a layout on a big factory)
   const guessed = fn => { const keep = new Map(DIST); DIST.clear(); try { return fn(); } finally { DIST.clear(); keep.forEach((v, k) => DIST.set(k, v)); } };
-  const startT = () => { FROZEN = null; try { return factory(held.budget); } finally { FROZEN = held; } };
+  const startT = () => { FROZEN = null; try { return factory(held.budget); } finally { FROZEN = held; } };   // the splits held; what's loaded by hand worked out for where the blocks stand
   const late = FA => (lim == null || !held ? 0 : isFinite(FA.t) ? 10 * FA.t + 1000 * Math.max(0, FA.t - lim) : 1e7);
   const estimate = () => guessed(() => {
     let m = 0, lifts = 0;
@@ -1361,6 +1388,9 @@ function guideSection() {
   const ex = Object.entries(RESULT.extractor_build || {}).map(([m, e]) => box(`${e.count} × ${esc(m.replace(/_/g, ' ').replace(/Mk(\d)/, 'Mk.$1'))}`));
   const from = (SC.from_factories || []).filter(x => x.factory).map(x => box(`${esc(itemName(x.item))} ${num(x.rate)}/min from ${esc(x.factory)}`));
   const prime = (FA.seeds || []).map(x => box(`Prime the ${esc(itemName(x.item))} loop with <b>${num(x.n)} ${esc(itemName(x.item))}</b> — nothing comes in from outside, so from empty nothing would go round it: load ${esc(rname(lineOf(x.b.line)))} and each machine after it on the loop with a stack, the rest onto its belts`));
+  // a slow line loaded by hand: what one craft takes in each machine (or a few), so it needn't wait to stock up
+  const hand = (FA.loads || []).map(x => box(`Load ${esc(rname(lineOf(x.b.line)))} (its ${x.b.count}-machine block) by hand: <b>${Object.entries(x.items).map(([it, n]) => `${num(n)} ${esc(itemName(it))}`).join(', ')}</b> — ${x.crafts === 1 ? 'a craft' : `${x.crafts} crafts`}' worth in each machine, so it runs as soon as it's built instead of waiting to stock up`));
+  prime.push(...hand);
   const pre = [['Mining', ex], ['Brought in from your other factories', from], ['Before you start it', prime]].filter(([, li]) => li.length)
     .map(([h, li]) => `<h3>${h}</h3><ul>${li.join('')}</ul>`).join('');
   const floors = L.floors.map((flr, fi) => {
@@ -1650,7 +1680,8 @@ function draw() {
     about ${Math.round(Math.max(0, H))} m tall · ${Math.round(metres)} m of belt, ${P.lifts.length} lift${P.lifts.length === 1 ? '' : 's'}
     ${crossings ? `· ${crossings} crossing${crossings > 1 ? 's' : ''}` : ''}${pumps ? ` · ${pumps} pump${pumps > 1 ? 's' : ''}` : ''} · ${num(Math.round(flMW))} MW
     · from empty, ${isFinite(FA.t) ? 'all at 100% after' : `<span class="n-warn">never all at 100%:</span> ${esc([...FA.done].filter(([, d]) => !isFinite(d)).map(([b]) => rname(lineOf(b.line))).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join(', '))} stay short —`} <b class="${FA.fastest ? 'n-warn' : ''}">${isFinite(FA.t) ? secs(FA.t) : ''}</b>${
-      FA.seeds?.length ? ` (its ${FA.seeds.map(x => `${esc(itemName(x.item))} loop primed with ${num(x.n)}`).join(', ')})` : ''}${FA.fastest ? ' — as soon as it can be: every block on its finest split' : ''}${splits ? ` (${splits} block${splits > 1 ? 's' : ''} split early)` : ''}
+      FA.seeds?.length ? ` (its ${FA.seeds.map(x => `${esc(itemName(x.item))} loop primed with ${num(x.n)}`).join(', ')})` : ''}${
+      FA.loads?.length ? ` · <span title="${esc(FA.loads.map(x => `${rname(lineOf(x.b.line))}: ${Object.entries(x.items).map(([it, n]) => `${num(n)} ${itemName(it)}`).join(', ')}`).join('; '))}">${FA.loads.length} slow line${FA.loads.length > 1 ? 's' : ''} loaded by hand</span>` : ''}${FA.fastest ? ' — as soon as it can be: every block on its finest split' : ''}${splits ? ` (${splits} block${splits > 1 ? 's' : ''} split early)` : ''}
     ${missing ? `· <span class="n-warn">${missing} machine${missing > 1 ? 's' : ''} not placed</span>` : ''}${extra ? ` · ${extra} machine${extra > 1 ? 's' : ''} more than the plan, so every split between lines is exact` : ''}${(r => (r ? ` · <span class="n-warn">${L.floors.length} floors of ${fl.w} × ${fl.d}</span> <button class="bsm act" id="fl-roomy" data-s="${r.S}" title="Every floor ${r.S} × ${r.S} foundations, laid out again (undo puts it back)">${r.S} × ${r.S} holds it on ${r.floors}</button>` : ''))(DRAG ? null : roomier())}${P.bad.size ? ` · <span class="n-warn">${P.bad.size} block${P.bad.size > 1 ? 's' : ''} off the floor or overlapping</span>` : ''}`;
   inspector();
 }

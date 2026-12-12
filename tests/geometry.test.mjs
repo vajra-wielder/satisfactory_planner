@@ -233,6 +233,9 @@ test('a factory comes up stage by stage: a block waits for the one upstream, and
   const front = simulateFactory([amp([2.5, 0.5, 0.5, 0.5]), user], two), back = simulateFactory([amp([0.5, 0.5, 0.5, 2.5]), user], two);
   assert.ok(front.done[1] < back.done[1] - 1, `looped first: ${front.done[1]} < ${back.done[1]}`);
   assert.ok(front.done[1] < 5, `the looped machine at the front (75/min of the 105 made from the start) covers it at once: ${front.done[1]}`);
+  // loaded by hand with a craft's worth, it runs from the start
+  const loaded = simulateFactory([{ ...one, ins: [{ ...one.ins[0], prime: 10 }] }], [{ to: 0, item: 'ore', from: -1, rate: 120 }, { to: -1, item: 'ingot', from: 0, share: 1 }]);
+  assert.ok(loaded.t <= 0.05, `primed: ${loaded.t}`);
   // short of what it takes: never
   assert.equal(simulateFactory([smelt], [{ to: 0, item: 'ore', from: -1, rate: 100 }, { to: -1, item: 'ingot', from: 0, share: 1 }], { max: 600 }).t, Infinity);
 });

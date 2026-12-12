@@ -273,7 +273,7 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   uses would never fill to its end (a loop that only just carries enough, as
   on Rex Roar): those blocks and what holds them up go on finer splits, step
   by step, while each step cuts the start-up by a fifth (Rex Roar: up in about
-  4.1 min, not never). Set Fill within (seconds) and the whole factory is
+  2.5 min, not never). Set Fill within (seconds) and the whole factory is
   solved exactly from empty, event to event (rates are constant between a slot
   filling or emptying and items reaching a belt's end, so each stretch is a
   line, not a step), stage by stage — each block fills only as fast as the
@@ -289,7 +289,15 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   sloops / slots — a looped machine at the front of a manifold sends more
   from the start) — down a chain every stage adds its own
   belt, wait and craft, and the whole factory, every chain at once, is solved
-  together (Rex Roar at a 120 s limit: up in 3.6 min); what a block can't pass on
+  together. A slow line still late on its finest splits — one that would
+  wait a long craft's time to stock up, like a Crystal Oscillator's 120 s — is
+  loaded by hand before you start: a craft's worth in each machine (or two,
+  four… to a stack, as many as it takes), named in the summary and the build
+  guide; solids only, since a fluid can't be. Each load is kept only if it
+  brings the start-up on 5 s or more, and Tidy works the loads out again for
+  every layout it tries (Rex Roar at a 120 s limit: up in 2.6 min with three
+  lines loaded — 360 Quartz Crystal, 280 Cable and 50 Reinforced Iron Plate
+  for the oscillators — not 3.6); what a block can't pass on
   backs up into its machines' output slots, a stack each, and a machine whose
   slot is full stops — and every block splits itself so that all of it is at
   100% (to 0.1%) within your time: the cheapest split that does (fewest splitters and
