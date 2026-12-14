@@ -1809,6 +1809,7 @@ _MIME = {
     ".css":  "text/css; charset=utf-8",
     ".yaml": "text/yaml; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".wasm": "application/wasm",                 # the floor planner's belt router (wasm/route)
 }
 
 

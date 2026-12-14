@@ -41,6 +41,15 @@ import { RESULT, SC, itemName, FLUIDS, MACHINE_SIZE, STACKS, CYCLES, RECIPES, LO
 import { itemColor, manifoldTree, feedTree, simulateFill, planGroups, groupSizes, balancer, simulateFactory } from './geometry.js';
 import { carrier as carrier0, ordered, rname } from './ui.js';
 
+// The belt router compiled to WebAssembly (wasm/route, built by wasm/build.sh): the same search as `astar` below,
+// several times faster. If it can't load, the JavaScript one runs
+let RW = null;
+try {
+  const r = await fetch(new URL('./route.wasm', import.meta.url));
+  if (r.ok) RW = (await WebAssembly.instantiate(await r.arrayBuffer())).instance.exports;
+} catch { RW = null; }
+const wasmOn = () => !!RW && !globalThis.__NOWASM;
+
 // what carries an item at a rate: asked thousands of times a draw, so remembered
 const CMEMO = new Map();
 const carrier = (item, rate) => {
@@ -753,17 +762,42 @@ function hpop() {
   K[i] = k; V[i] = v;
   return top;
 }
-function astar(g, a, b, use, key, cross = 4) {
-  const { W, D, c } = g;
+// F: the floor's belts so far — how many items run on each cell (occ), and each item's cells (keys)
+let MINE = new Uint8Array(0);
+const GS = { of: new WeakMap(), at: [], next: 0 };      // floor grids held in the router's memory, a slot each
+function astar(g, a, b, F, key, cross = 4) {
+  const { W, D } = g, n = W * D;
   const cell = p => [Math.min(W - 1, Math.max(0, Math.floor(p[0]))), Math.min(D - 1, Math.max(0, Math.floor(p[1])))];
-  const [sx, sy] = cell(a), [tx, ty] = cell(b);
+  const [sx, sy] = cell(a), [tx, ty] = cell(b), ks = F.keys.get(key);
+  // the distance left, weighed: a cell on the item's own belts costs as little as 0.35; with none of them down
+  // yet, every cell costs 1 at least — the same shortest way, found several times sooner
+  const hw = ks && ks.size ? 0.35 : 1;
+  if (!wasmOn()) {
+    if (MINE.length < n) MINE = new Uint8Array(n);
+    if (ks) for (const c of ks) MINE[c] = 1;
+    try { return astarJS(g, sx, sy, tx, ty, F.occ, MINE, cross, hw); } finally { if (ks) for (const c of ks) MINE[c] = 0; }
+  }
+  let gs = GS.of.get(g);
+  if (gs == null || GS.at[gs] !== g) {
+    gs = GS.next; GS.next = (GS.next + 1) % 24; GS.at[gs] = g; GS.of.set(g, gs);
+    const p = RW.grid_ptr(gs, n);
+    new Float32Array(RW.memory.buffer, p, n).set(g.c);
+  }
+  const mp = RW.mine_ptr(n);
+  if (ks) { const m = new Uint8Array(RW.memory.buffer, mp, n); for (const c of ks) m[c] = 1; }
+  const len = RW.astar(gs, F.fi, W, D, sx, sy, tx, ty, cross, 400000, hw);
+  if (ks) { const m = new Uint8Array(RW.memory.buffer, mp, n); for (const c of ks) m[c] = 0; }
+  return len < 0 ? null : Array.from(new Int32Array(RW.memory.buffer, RW.path_ptr(), len));
+}
+function astarJS(g, sx, sy, tx, ty, occ, mine, cross, hw) {
+  const { W, D, c } = g;
   const S = sy * W + sx, T = ty * W + tx, DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
   if (S === T) return [S];
   asReset(W * D * 4);
   const { best, from, stamp, gen } = AS;
   const get = s => (stamp[s] === gen ? best[s] : Infinity);
   const set = (s, v, f) => { stamp[s] = gen; best[s] = v; from[s] = f; };
-  for (let d = 0; d < 4; d++) { set(S * 4 + d, 0, -1); hpush((Math.abs(sx - tx) + Math.abs(sy - ty)) * 0.35, S * 4 + d); }
+  for (let d = 0; d < 4; d++) { set(S * 4 + d, 0, -1); hpush((Math.abs(sx - tx) + Math.abs(sy - ty)) * hw, S * 4 + d); }
   let end = -1, n = 0;
   while (AS.len && n++ < 400000) {
     const s = hpop(), cc = s >> 2, d = s & 3;
@@ -776,10 +810,9 @@ function astar(g, a, b, use, key, cross = 4) {
       const nc = ny * W + nx;
       let step = nc === T || nc === S ? 1 : c[nc];
       if (step === Infinity) continue;
-      const u = use.get(nc);
-      if (u) step = u.has(key) ? step * 0.35 : step + cross;
+      if (occ[nc]) step = mine[nc] ? step * 0.35 : step + cross;
       const gg = bs + step + (nd !== d ? 2 : 0), ns = nc * 4 + nd;
-      if (gg < get(ns)) { set(ns, gg, s); hpush(gg + (Math.abs(nx - tx) + Math.abs(ny - ty)) * 0.35, ns); }
+      if (gg < get(ns)) { set(ns, gg, s); hpush(gg + (Math.abs(nx - tx) + Math.abs(ny - ty)) * hw, ns); }
     }
   }
   if (end < 0) return null;
@@ -865,21 +898,34 @@ function makePlan(route, ripup) {
   // the biggest first: they take the straight ways, the rest join them or go round
   parts.sort((x, y) => y.rate - x.rate);
   const metres = new Map();
-  const floors = L.floors.map(() => ({ use: new Map(), edges: new Map(), nodes: new Map(), ends: [] }));
-  // each cell: which belts (by item, or sushi belt) run on it, how many of them
-  const take = (F, cells, key, d) => cells.forEach(c => {
-    let m = F.use.get(c);
-    if (!m) F.use.set(c, (m = new Map()));
-    const n = (m.get(key) || 0) + d;
-    if (n > 0) m.set(key, n); else m.delete(key);
-    if (!m.size) F.use.delete(c);
+  // each floor: its cells' belts — how many items run on each (in the router's memory when it's there) and
+  // each item's cells — for the router; which belts and how many of each, for the rest
+  const floors = L.floors.map((fl, fi) => {
+    const n = Math.max(1, Math.ceil(fl.w * FOUND)) * Math.max(1, Math.ceil(fl.d * FOUND));
+    const F = { fi, n, use: new Map(), keys: new Map(), edges: new Map(), nodes: new Map(), ends: [] };
+    if (wasmOn()) { F.optr = RW.occ_ptr(fi, n); new Uint8Array(RW.memory.buffer, F.optr, n).fill(0); } else F.occ = new Uint8Array(n);
+    return F;
   });
+  // each cell: which belts (by item, or sushi belt) run on it, how many of them
+  const take = (F, cells, key, d) => {
+    const occ = wasmOn() ? new Uint8Array(RW.memory.buffer, F.optr, F.n) : F.occ;
+    let ks = F.keys.get(key);
+    if (!ks) F.keys.set(key, (ks = new Set()));
+    cells.forEach(c => {
+      let m = F.use.get(c);
+      if (!m) F.use.set(c, (m = new Map()));
+      const n = (m.get(key) || 0) + d;
+      if (n > 0) { m.set(key, n); ks.add(c); } else { m.delete(key); ks.delete(c); }
+      if (!m.size) F.use.delete(c);
+      occ[c] = Math.min(255, m.size);
+    });
+  };
   const todo = route ? parts : [];            // while a block is dragged: no belts until it's dropped
   // a way you've dragged through a point: by way of it, both halves routed, and left as you put it
   const route2 = (F, g, pt) => {
     const v = L.via?.[viaKey(pt)];
-    if (!v) return astar(g, pt.a, pt.b, F.use, pt.key) || [];
-    const h1 = astar(g, pt.a, v, F.use, pt.key) || [], h2 = astar(g, v, pt.b, F.use, pt.key) || [];
+    if (!v) return astar(g, pt.a, pt.b, F, pt.key) || [];
+    const h1 = astar(g, pt.a, v, F, pt.key) || [], h2 = astar(g, v, pt.b, F, pt.key) || [];
     return [...h1, ...h2.slice(1)];
   };
   todo.forEach(pt => {
@@ -896,7 +942,7 @@ function makePlan(route, ripup) {
       const F = floors[pt.floor], was = crosses(F, pt.cells, pt.key);
       if (!was || L.via?.[viaKey(pt)]) return;
       take(F, pt.cells, pt.key, -1);
-      const again = astar(grid(L, sh, pt.floor), pt.a, pt.b, F.use, pt.key, 16) || [];   // an overpass: two lifts, and the bother
+      const again = astar(grid(L, sh, pt.floor), pt.a, pt.b, F, pt.key, 16) || [];   // an overpass: two lifts, and the bother
       const now = crosses(F, again, pt.key);
       if (again.length && (now < was || (now === was && again.length < pt.cells.length))) { pt.cells = again; better = true; }
       take(F, pt.cells, pt.key, 1);

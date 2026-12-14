@@ -27,3 +27,4 @@ data/.recipes_complete_cache.json
 backups/
 
 data/map_tiles/
+wasm/route/target/

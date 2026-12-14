@@ -1,0 +1,15 @@
+[package]
+name = "route"
+version = "0.1.0"
+edition = "2021"
+description = "The floor planner's belt router (A* on the 1 m grid), compiled to WebAssembly"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
