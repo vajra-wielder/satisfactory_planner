@@ -312,7 +312,12 @@ input[type=number]::-webkit-inner-spin-button { display: none; }
 .fl-part.done { opacity: .55; }
 .fl-flab { font: 600 11px var(--sans, system-ui); fill: var(--t2); cursor: pointer; }
 .fl-flab.cur { fill: var(--acc); }
-.fl-link { fill: none; stroke-width: 1.5; stroke-dasharray: 5 3; opacity: .55; }
+.fl-link { fill: none; stroke-width: 1.5; stroke-dasharray: 5 3; opacity: .18; }
+/* picked out: a block's or an item's belts, pipes and lifts, and the blocks at their ends; the rest dimmed */
+#fl-svg.focus .fl-r:not(.on), #fl-svg.focus .fl-end:not(.on), #fl-svg.focus .fl-lift:not(.on), #fl-svg.focus .fl-b:not(.on) { opacity: .12; }
+#fl-svg.focus .fl-link:not(.on) { opacity: 0; }
+#fl-svg.focus .fl-link.on { opacity: .95; stroke-width: 2.5; }
+#fl-svg.focus .fl-r.on { opacity: 1; }
 .fl-link:hover { opacity: 1; stroke-width: 3; }
 .fl-end { stroke-width: 2; opacity: .7; }
 .fl-r.sushi { stroke-dasharray: 2 3; }

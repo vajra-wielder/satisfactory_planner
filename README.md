@@ -266,6 +266,15 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   Power isn't laid out: it goes by wire, not belt. Its button says how
   far it's got, and the page stays live. On more than three floors it names the
   smallest square floor that holds it on three or fewer, one click to use it.
+  Tidy also lays the heaviest flows end to end (each block just after the one
+  it takes the most belts or pipes from: the fuel's refineries, packagers and
+  generators side by side), and, with a fill limit, walks the slowest way and
+  pulls its longest belt or pipe's two blocks together while it helps (Rex
+  Roar at a 120 s limit: up in 2.0 min, within 30 s of Tidy).
+  Click a block, or a belt, pipe or lift, to pick it out: its item's belts,
+  pipes and floor-to-floor links, and the blocks at their ends; the rest dims
+  (click empty floor or Esc to clear). With nothing picked, the links from
+  floor to floor stay faint.
   While you drag a block, its belts wait until you drop it
 - Manifolds that fill in your time: every machine takes a full stack of an
   input before it passes any on, so a manifold fills from the front and the
@@ -297,7 +306,8 @@ Unlike most web-based planners, this project uses a real optimization solver to 
   brings the start-up on 5 s or more, and Tidy works the loads out again for
   every layout it tries (Rex Roar at a 120 s limit: up in 2.6 min with three
   lines loaded — 360 Quartz Crystal, 280 Cable and 50 Reinforced Iron Plate
-  for the oscillators — not 3.6); what a block can't pass on
+  for the oscillators — not 3.6). Loads and finer splits are worked out in
+  turn: a load makes another way the slowest, and that one goes finer; what a block can't pass on
   backs up into its machines' output slots, a stack each, and a machine whose
   slot is full stops — and every block splits itself so that all of it is at
   100% (to 0.1%) within your time: the cheapest split that does (fewest splitters and

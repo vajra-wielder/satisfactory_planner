@@ -60,6 +60,7 @@ const sizesTxt = z => { const c = {}; z.forEach(x => { c[x] = (c[x] || 0) + 1; }
 const secs = t => (!isFinite(t) ? 'over 4 h' : t < 90 ? `${Math.round(t)} s` : `${(t / 60).toFixed(t < 600 ? 1 : 0)} min`);
 
 let CUR = 0, SEL = null, K = 6;          // the floor whose size the bar sets, the block picked, px per metre
+let FOCUS = null;                         // the item whose belts, pipes and lifts are picked out (a click on one)
 let PADX = 34, TOP = 64;                  // the drawing's margins (room for stations outside the floors)
 const GAPF = 14;                         // metres between floors side by side
 const margins = () => { PADX = 34 + 14 * K; TOP = 50 + 14 * K; };
@@ -574,11 +575,12 @@ function factory(fixed = null, fixedPrime = null) {
   }));
   // a late block, and what holds it up: the block feeding it whose items come last, and so on up
   const ups = bs.map((_, i) => feeds.filter(f => f.to === i && f.from >= 0 && f.from !== i));
-  for (let it = 0; it < (fixed ? 0 : 24); it++) {
+  // late: the slowest way on finer splits, step by step (first: does it ever come up, on its finest?)
+  const tighten = first => { for (let it = 0; it < (fixed ? 0 : 24); it++) {
     res = sim(lim == null ? 4 * 3600 : lim + 1);
     if (lim == null || res.t <= lim) break;
     // late: on its finest splits, does it ever come up? If not, no split or belt makes it — it's said so
-    if (it === 0) {
+    if (it === 0 && first) {
       bs.forEach(b => budget.set(b, 0));
       if (!isFinite(sim(4 * 3600).t)) { bs.forEach(b => budget.set(b, lim)); res = sim(4 * 3600); never = true; break; }
       bs.forEach(b => budget.set(b, lim));
@@ -596,7 +598,8 @@ function factory(fixed = null, fixedPrime = null) {
       if (next < cur - 1e-9) { budget.set(b, next < 2 ? 0 : next); moved = true; }
     });
     if (!moved) break;
-  }
+  } };
+  tighten(true);
   // no limit, and some never come up (a long manifold on a loop that only just carries enough): those and
   // what holds them up on finer splits, step by step, till every one does — the fewest splitters that make it
   const stuck = lim == null && !fixed && res && !isFinite(res.t);
@@ -647,7 +650,9 @@ function factory(fixed = null, fixedPrime = null) {
   // craft's worth in each machine, then twice that, and so on to a stack — or else the one holding it up,
   // kept while each step brings the start-up on 5 s or more
   if (!fixedPrime && !isFinite(res?.t) && !never && lim != null) res = sim(4 * 3600);   // (it was run only to the limit, or not at all)
-  if (!fixedPrime && res && isFinite(res.t) && (lim == null || res.t > lim)) {
+  const primeAll = () => {
+    let any = false;
+    if (fixedPrime || !res || !isFinite(res.t) || (lim != null && res.t <= lim)) return false;
     // (solids only: a fluid can't be loaded by hand, so a line taking one isn't)
     const most = i => { const f = lineOf(bs[i].line); if (Object.keys(f.inputs || {}).some(it => FLUIDS.has(it))) return 0; return Math.min(...Object.keys(f.inputs || {}).filter(it => reqOf(f, it) > 0).map(it => Math.floor((FLUIDS.has(it) ? 50 : STACKS[it] || 100) / reqOf(f, it)))); };
     for (let k = 0; k < 24 && (lim == null || res.t > lim); k++) {
@@ -658,13 +663,29 @@ function factory(fixed = null, fixedPrime = null) {
         for (let n = c ? c * 2 : 1; isFinite(top) && n <= top && !ok; n = n * 2 > top && n < top ? top : n * 2) {
           primed.set(i, n);
           const r2 = sim(4 * 3600);
-          if (r2.t < res.t - 5) { res = r2; ok = true; }
+          // kept if it brings the start-up on 5 s, or its own line 5 s with nothing later (two lines neck and neck)
+          if (r2.t < res.t - 5 || (r2.done[i] < res.done[i] - 5 && r2.t <= res.t + 1e-6)) { res = r2; ok = true; any = true; }
         }
         if (!ok) { if (c) primed.set(i, c); else primed.delete(i); }
         if (!ok) { const f = ups[i].reduce((m, f) => (!m || (res.done[f.from] || 0) + f.delay + f.lag > (res.done[m.from] || 0) + m.delay + m.lag ? f : m), null); i = f?.from; }
       }
       if (!ok) break;
     }
+    // and what turned out not to matter, unloaded
+    for (const [i, c] of [...primed]) {
+      primed.delete(i);
+      const r2 = sim(4 * 3600);
+      if (r2.t <= res.t + 1) res = r2; else primed.set(i, c);
+    }
+    return any;
+  };
+  // loaded by hand, then (another way now the slowest) finer splits on that, then loads again, while it helps
+  for (let pass = 0; pass < 4; pass++) {
+    if (!primeAll() || fixed || lim == null || res.t <= lim) break;
+    const was = res.t;
+    tighten(false);
+    res = sim(4 * 3600);
+    if (!(res.t < was - 1)) break;
   }
   // what's loaded by hand, item by item
   const loads = [...primed].map(([i, c]) => { const b = bs[i], f = lineOf(b.line); return { b, crafts: c, items: Object.fromEntries(Object.keys(f.inputs || {}).filter(it => reqOf(f, it) > 0).map(it => [it, Math.ceil(c * reqOf(f, it) * b.count)])) }; });
@@ -1204,7 +1225,7 @@ async function lay(L, f0, bs, step) {
   };
   const build = [...bs].sort((a, b) => (rank.get(a.line) ?? 0) - (rank.get(b.line) ?? 0));
   const big = [...bs].sort((a, b) => shape(b).D - shape(a).D);
-  const lim = L.fill_limit > 0 ? L.fill_limit : null, held = FROZEN;
+  const lim = L.fill_limit > 0 ? L.fill_limit : null, held = FROZEN, T0 = performance.now();
   // Judged first by estimate — each way straight from port to port (a floor up or down 15 m, a lift),
   // and with a fill limit how soon it comes up on those lengths — in moments; routed only for the
   // finalists. Routing is what takes the time (seconds a layout on a big factory)
@@ -1221,24 +1242,35 @@ async function lay(L, f0, bs, step) {
     }
     return m + 40 * lifts + 400 * L.floors.length + late(startT());
   });
-  const routed = () => cost(plan({ ripup: false })) + late(startT());
+  // (each layout's start-up kept from when it was routed: the routes are the last one's after)
+  let lastFA = null;
+  const routed = () => { const c = cost(plan({ ripup: false })); lastFA = startT(); return c + late(lastFA); };
   // each block right after what feeds it, down each chain in turn (the plan's own flows): a chain side by side
   const lk = links(), feeders = b => [...new Set(lk.filter(n => n.to === b && n.from !== 'IN' && n.from !== b && bs.includes(n.from)).map(n => n.from))];
   const chain = [], seen = new Set(), walk = b => { if (seen.has(b)) return; seen.add(b); feeders(b).forEach(walk); chain.push(b); };
   [...build].reverse().forEach(walk);
   const cands = [];
-  for (const rot of [0, 1]) for (const order of [build, [...build].reverse(), big, chain]) {
+  // the heaviest flows end to end: each block just after the one it takes the most belts or pipes from (the
+  // fuel down its pipes: refineries, packagers, generators side by side)
+  const heavy = [], hs = new Set(), wt = n => carrier(n.item, n.rate).n || 1;
+  const outOf = b => lk.filter(n => n.from === b && bs.includes(n.to) && n.to !== b).sort((x, y) => wt(y) - wt(x));
+  const hwalk = b => { if (hs.has(b)) return; hs.add(b); heavy.push(b); outOf(b).forEach(n => hwalk(n.to)); };
+  const into = b => lk.filter(n => n.to === b && bs.includes(n.from) && n.from !== b).reduce((a, n) => a + wt(n), 0);
+  [...bs].sort((x, y) => outOf(y).reduce((a, n) => a + wt(n), 0) - into(y) - (outOf(x).reduce((a, n) => a + wt(n), 0) - into(x))).forEach(hwalk);
+  for (const rot of [0, 1]) for (const order of [build, [...build].reverse(), big, chain, heavy]) {
     bs.forEach(b => { b.rot = rot; });
     pack(order);
     cands.push({ e: estimate(), sn: snap(), order });
   }
   step(1, 4); await tick();
-  // the two likeliest, routed
+  // the two likeliest, routed — and the heaviest flows end to end, whatever the estimate (straight lines
+  // can't see what a long pipe costs the start-up)
   let best = null;
-  for (const c of cands.sort((a, b) => a.e - b.e).slice(0, 2)) {
+  const top2 = cands.sort((a, b) => a.e - b.e).slice(0, 2), hv = cands.filter(c => c.order === heavy && !top2.includes(c))[0];
+  for (const c of hv ? [...top2, hv] : top2) {
     put(c.sn);
     const r = routed();
-    if (!best || r < best.c) best = { c: r, sn: c.sn, order: c.order };
+    if (!best || r < best.c) best = { c: r, sn: c.sn, order: c.order, FA: lastFA };
   }
   put(best.sn);
   step(2, 4); await tick();
@@ -1253,7 +1285,7 @@ async function lay(L, f0, bs, step) {
   if (flips.length) {
     pack(best.order);
     const r = routed();
-    if (r < best.c - 1e-6) best = { ...best, c: r, sn: snap() }; else put(best.sn);
+    if (r < best.c - 1e-6) best = { ...best, c: r, sn: snap(), FA: lastFA }; else put(best.sn);
   }
   step(3, 4); await tick();
   // With a fill limit it's over: the way that comes up last goes first — its blocks from where it starts
@@ -1283,8 +1315,37 @@ async function lay(L, f0, bs, step) {
   if (sn) {
     put(sn);
     const r = routed();
-    if (r < best.c - 1e-6) best = { ...best, c: r, sn, order }; else put(best.sn);
+    if (r < best.c - 1e-6) best = { ...best, c: r, sn, order, FA: lastFA }; else put(best.sn);
   }
+  // then, while there's time: down the slowest way, its longest belt or pipe (the fuel to the generators) —
+  // the block it goes to packed just after the one it comes from, or that one just before it; routed, kept
+  // if it's better
+  for (let round = 0, tried = new Set(); round < 6 && performance.now() - T0 < 22000; round++) {
+    put(best.sn);
+    const FA = best.FA;
+    if (!isFinite(FA.t) || FA.t <= lim) break;
+    const legs = [];
+    for (let b = [...FA.done].reduce((m, x) => (!m || x[1] > m[1] ? x : m), null)?.[0], k = 0; b && k < 40; k++) {
+      const n = lk.filter(n => n.to === b && n.from !== 'IN' && n.from !== b)
+        .reduce((m, n) => { const a = (FA.done.get(n.from) || 0) + travel(n, carrier(n.item, n.rate)); return !m || a > m.a ? { n, a } : m; }, null)?.n;
+      if (!n) break;
+      legs.push(n); b = n.from;
+    }
+    const n = legs.filter(n => bs.includes(n.from) && bs.includes(n.to) && !tried.has(n)).sort((x, y) => travel(y, carrier(y.item, y.rate)) - travel(x, carrier(x.item, x.rate)))[0];
+    if (!n || travel(n, carrier(n.item, n.rate)) < 5) break;
+    tried.add(n);
+    const o = best.order, without = x => o.filter(y => y !== x);
+    const tries = [(w => { const i = w.indexOf(n.from) + 1; return [...w.slice(0, i), n.to, ...w.slice(i)]; })(without(n.to)),
+                   (w => { const i = w.indexOf(n.to); return [...w.slice(0, i), n.from, ...w.slice(i)]; })(without(n.from))];
+    for (const t of tries) {
+      if (performance.now() - T0 > 22000) break;
+      pack(t);
+      const r = routed();
+      if (r < best.c - 1e-6) best = { ...best, c: r, sn: snap(), order: t, FA: lastFA };
+    }
+    step(3 + (round + 1) / 6, 4); await tick();
+  }
+  put(best.sn);
   step(4, 4); await tick();
 }
 
@@ -1595,9 +1656,9 @@ const pt = p => `${X(p[0])},${Y(p[1])}`, L = P.L, flr = L.floors[fi];
         s.sizes.length > 1 ? ` · split ${sizesTxt(s.sizes)}` : ''}${b.sushi ? ' · sushi in' : ''}${up != null ? ` · 100% at ${secs(up)}` : ''}`)}<title>${esc(rname(s.f))}</title></text></g>`;
   });
   // belts: shared runs, as wide as how many belts they take; mergers and splitters where they join and part
-  F.ends.forEach(e => { g += `<line class="fl-end" x1="${X(e.pts[0][0])}" y1="${Y(e.pts[0][1])}" x2="${X(e.pts[1][0])}" y2="${Y(e.pts[1][1])}" style="stroke:${col(e.key, e.item)}"/>`; });
+  F.ends.forEach(e => { g += `<line class="fl-end" data-k="${esc(e.key)}" x1="${X(e.pts[0][0])}" y1="${Y(e.pts[0][1])}" x2="${X(e.pts[1][0])}" y2="${Y(e.pts[1][1])}" style="stroke:${col(e.key, e.item)}"/>`; });
   F.runs.forEach((r, i) => {
-    g += `<polyline class="fl-r ${r.key.startsWith('sushi:') ? 'sushi' : ''}" data-r="${fi}:${i}" points="${r.pts.map(pt).join(' ')}"
+    g += `<polyline class="fl-r ${r.key.startsWith('sushi:') ? 'sushi' : ''}" data-r="${fi}:${i}" data-k="${esc(r.key)}" points="${r.pts.map(pt).join(' ')}"
       style="stroke:${col(r.key, [...r.items][0])};stroke-width:${Math.min(7, 1.5 + 1.2 * r.cr.n)}px${r.cr.over ? ';stroke-dasharray:6 3' : ''}"/>`;
   });
   F.junctions.forEach(j => { g += `<circle class="fl-j ${j.kind}" cx="${X(j.at[0])}" cy="${Y(j.at[1])}" r="4"><title>${j.kind === 'merge' ? 'A merger: belts of it join here' : 'A splitter: it parts here'}</title></circle>`; });
@@ -1625,6 +1686,22 @@ const pt = p => `${X(p[0])},${Y(p[1])}`, L = P.L, flr = L.floors[fi];
 }
 
 const col = (key, it) => (key.startsWith('sushi:') ? '#e5e7eb' : itemColor(it, FLUIDS.has(it)));
+// Picked out: a block's (what it takes and makes) or one item's belts, pipes and lifts, and the blocks at their
+// ends; the rest dimmed. With nothing picked, the links from floor to floor stay faint
+function focus() {
+  const svg = $('fl-svg');
+  if (!svg) return;
+  const L = layout(), f = SEL && lineOf(SEL.line);
+  const ks = FOCUS ? new Set([FOCUS]) : f ? new Set([...Object.keys(f.inputs || {}), ...Object.keys(f.outputs || {}), `sushi:${SEL.id}`]) : null;
+  svg.classList.toggle('focus', !!ks);
+  if (!ks) return;
+  const items = new Set([...ks].filter(k => !k.startsWith('sushi:')));
+  svg.querySelectorAll('[data-k]').forEach(el => el.classList.toggle('on', ks.has(el.dataset.k) || (!FOCUS && el.dataset.k === `sushi:${SEL.id}`)));
+  svg.querySelectorAll('.fl-b[data-b]').forEach(el => {
+    const b = L.blocks[+el.dataset.b], g = b && lineOf(b.line);
+    el.classList.toggle('on', b === SEL || !!g && [...Object.keys(g.inputs || {}), ...Object.keys(g.outputs || {})].some(it => items.has(it)));
+  });
+}
 function draw() {
   const m = $('fl-modal');
   if (!m?.classList.contains('show')) return;
@@ -1655,16 +1732,17 @@ function draw() {
   P.lifts.forEach((l, li) => {
     const lo = Math.min(l.from, l.to), hi = Math.max(l.from, l.to), up = l.to > l.from, c = col(l.key, [...l.items][0]);
     const [x1, y1] = at(l.from, l.at), [x2, y2] = at(l.to, l.at), top = TOP - 22 - (li % 4) * 6;
-    arcs += `<path class="fl-link" data-l="${li}" d="M${x1} ${y1 - 7}C${x1} ${top} ${x2} ${top} ${x2} ${y2 - 7}" style="stroke:${c}"/>`;
+    arcs += `<path class="fl-link" data-l="${li}" data-k="${esc(l.key)}" d="M${x1} ${y1 - 7}C${x1} ${top} ${x2} ${top} ${x2} ${y2 - 7}" style="stroke:${c}"/>`;
     for (let fi = lo; fi <= hi; fi++) {
       const [x, y] = at(fi, l.at), through = fi !== l.from && fi !== l.to;
-      g += `<g class="fl-lift ${through ? 'through' : ''}" data-l="${li}"><rect x="${x - 7}" y="${y - 7}" width="14" height="14" rx="3"/>
+      g += `<g class="fl-lift ${through ? 'through' : ''}" data-l="${li}" data-k="${esc(l.key)}"><rect x="${x - 7}" y="${y - 7}" width="14" height="14" rx="3"/>
         <text x="${x}" y="${y + 4}" text-anchor="middle">${through ? '⇅' : (fi === l.from) === up ? '↑' : '↓'}</text></g>`;
     }
   });
   const svg = $('fl-svg'), tot = OFF[OFF.length - 1] + L.floors[L.floors.length - 1].w * FOUND, deep = Math.max(...L.floors.map(f => f.d * FOUND));
   svg.setAttribute('width', 2 * pad + tot * K + 40); svg.setAttribute('height', TOP + deep * K + 30 + 14 * K);
   svg.innerHTML = g + arcs;
+  focus();
   // the summary
   const H = P.heights.reduce((a, h) => a + (h ? h + BELT_LAYER : BELT_LAYER), 0) - BELT_LAYER;
   const missing = lines().reduce((a, f) => a + Math.max(0, f.machines_final - placed(f.recipe_key)), 0);
@@ -1909,7 +1987,7 @@ function wire(m) {
       const done = () => {
         window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', done);
         $('fl-ghost')?.remove();
-        if (!to) return;
+        if (!to) { const k = (r?.r || l)?.key; FOCUS = FOCUS === k ? null : k; SEL = null; draw(); return; }
         const L = layout();
         if (r?.r && to.fi === r.fi) { L.via = L.via || {}; r.r.legs.forEach(pt => { L.via[viaKey(pt)] = { floor: to.fi, at: to.at }; }); changed(); }
         else if (l && to.fi >= Math.min(l.from, l.to) && to.fi <= Math.max(l.from, l.to)) { L.lift_at = L.lift_at || {}; L.lift_at[`${l.key}|${l.from}|${l.to}`] = to.at; changed(); }
@@ -1921,12 +1999,12 @@ function wire(m) {
     if (!g) {
       const f = e.target.closest('[data-f]');
       if (f) CUR = +f.dataset.f;
-      if (SEL || f) { SEL = null; draw(); }
+      if (SEL || f || FOCUS) { SEL = null; FOCUS = null; draw(); }
       return;
     }
     e.preventDefault();
     const b = layout().blocks[+g.dataset.b];
-    SEL = b; CUR = b.floor;
+    SEL = b; CUR = b.floor; FOCUS = null;
     const [gx0, y0] = at(e), gdx = gx0 - offsets()[b.floor] - b.x, gdy = y0 - b.y;
     let moved = false;
     FROZEN = factory(); DRAG = true;
@@ -1971,6 +2049,7 @@ function wire(m) {
     tip.style.display = 'block'; tip.style.left = `${e.clientX - vr.left + view.scrollLeft + 12}px`; tip.style.top = `${e.clientY - vr.top + view.scrollTop + 12}px`;
   });
   window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && m.classList.contains('show') && (SEL || FOCUS)) { e.preventDefault(); e.stopPropagation(); SEL = null; FOCUS = null; draw(); return; }
     if (!m.classList.contains('show') || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || !SEL) return;
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); layout().blocks.splice(layout().blocks.indexOf(SEL), 1); SEL = null; changed(); }
     else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); SEL.rot = ((SEL.rot || 0) + 1) % 4; changed(); }
