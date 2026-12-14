@@ -578,11 +578,6 @@ Unlike most web-based planners, this project uses a real optimization solver to 
 - Vanilla JavaScript (ES Modules)
 - HTML5 Canvas
 - CSS
-- WebAssembly: the floor planner's belt router, in Rust (`wasm/route`; the built
-  `frontend/route.wasm` is committed, so running the planner needs no Rust — only
-  changing the router: `rustup target add wasm32-unknown-unknown`, then
-  `wasm/build.sh`). The same search is in floors.js too, and runs if WebAssembly
-  can't load; both give the same belts
 
 ### Desktop Wrapper
 - PyWebView
@@ -630,7 +625,6 @@ satisfactory-planner/
 │   ├── goal-tree.js      the Tree view: what your resources can become, goals on it
 │   ├── floors.js         the floor planner: floors side by side, belts and lifts routed,
 │   │                     splits chosen, Tidy, what it takes to build
-│   ├── route.wasm        the belt router, built from wasm/route (Rust)
 │   ├── graph.js          the production graph
 │   ├── geometry.js       belt splits, manifolds and balancers, a factory coming up from
 │   │                     empty, and the bands between factories
@@ -646,7 +640,6 @@ satisfactory-planner/
 │    map_game.avif, the game's map, fetched once, and map_tiles/, cut from it)
 ├── scenarios/            your factories (.results: cached plans; .history: earlier versions)
 ├── backups/              your backups (git-ignored)
-├── wasm/route/           the belt router in Rust (wasm/build.sh → frontend/route.wasm)
 └── tests/                test_*.py (python), geometry.test.mjs (node), e2e.mjs (browser)
 ```
 
