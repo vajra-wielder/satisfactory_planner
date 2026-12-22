@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import math
+import os
 import re
 import shutil
 import struct
@@ -202,6 +203,37 @@ class Chain(_Temp):
         self.assertEqual(kept["from_factories"][0]["item"], "Rubber")                # it is the one from before
 
 
+class Files(_Temp):
+    def test_read_again_only_when_it_changes(self):
+        self.save("a", objective={"Plastic": 1})
+        store.read("a")["objective"]["Rubber"] = 2                   # a copy: what's kept isn't changed
+        self.assertEqual(store.read("a")["objective"], {"Plastic": 1})
+        store.write("a", {"name": "a", "objective": {"Plastic": 2}})
+        self.assertEqual(store.read("a")["objective"], {"Plastic": 2})
+        (self.dir / "a.yaml").write_text("name: by hand, in an editor\n")
+        self.assertEqual(store.read("a"), {"name": "by hand, in an editor"})
+
+    def test_a_save_waits_for_a_file_that_is_held(self):
+        # Windows, while a virus scanner or another request has it open
+        real, tries = os.replace, []
+
+        def held(*a):
+            tries.append(a)
+            if len(tries) < 3:
+                raise PermissionError("in use")
+            real(*a)
+        os.replace = held
+        try:
+            store.write("a", {"name": "a"})
+            self.assertEqual((store.read("a"), len(tries)), ({"name": "a"}, 3))
+            os.replace = lambda *a: (_ for _ in ()).throw(PermissionError("in use"))
+            with self.assertRaises(PermissionError):                 # held for good: said so, and nothing left behind
+                store.write("a", {"name": "b"})
+        finally:
+            os.replace = real
+        self.assertEqual((store.read("a"), sorted(p.name for p in self.dir.glob("*a*"))), ({"name": "a"}, [".data", "a.yaml"]))
+
+
 class FloorLayout(_Temp):
     def test_the_layout_is_kept_to_what_it_is(self):
         out = clean.scenario({"name": "f", "floor_layout": {
@@ -259,7 +291,6 @@ class History(_Temp):
     def test_saved_by_itself_keeps_one_version_per_spell_of_work(self):
         d = self.save("w", objective={"Plastic": 1})
         self.assertEqual(history.keep("w", {**d, "notes": "a"}, auto=True), "")     # moments after the last save
-        import os
         p = self.dir / "w.yaml"
         os.utime(p, (time.time() - 2 * history.GAP,) * 2)                         # back after a break
         self.assertNotEqual(history.keep("w", {**d, "notes": "b"}, auto=True), "")
@@ -954,7 +985,6 @@ class API(_Temp):
     def test_map_tiles(self):
         # the picture as tiles, cut in the browser: kept, counted level by level, and
         # stale once the picture is newer
-        import os
         pic = files.DATA / "map_game.avif"
         pic.write_bytes(b"avif")
         self.assertEqual(self.call("GET", "/api/map-settings")[1]["tiles"], 0)

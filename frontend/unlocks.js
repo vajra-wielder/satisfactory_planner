@@ -161,8 +161,7 @@ function renderMinerUnlock(p) {
     chip.style.cssText = `border-color:${on ? c : 'var(--b)'};background:${on ? c + '22' : 'var(--p3)'};color:${on ? c : 'var(--t3)'}`;
     chip.textContent = `Miner ${t.replace('Mk', 'Mk.')} · ${MINER_TIERS[t]}/min`;
     chip.addEventListener('click', () => {
-      document.dispatchEvent(new CustomEvent('miner-changing', { detail: PROGRESS.miner }));
-      PROGRESS.miner = t;
+      setProgress({ miner: t });
       saveProgress({ miner: t }).catch(() => {});
       renderMachines();
       document.dispatchEvent(new CustomEvent('progress-changed'));
@@ -902,11 +901,16 @@ export function changesHTML(d) {
     <button class="bsm act sv-unl-go">Use the save's unlocks</button>
     <span class="n-hint">Every factory's supply and plan follow; re-solve them after.</span></div>`;
 }
+/** The shared progress from now on: an open factory keeps the miners it was built with (main.js). */
+function setProgress(p) {
+  if (p.miner !== PROGRESS.miner) document.dispatchEvent(new CustomEvent('miner-changing', { detail: PROGRESS.miner }));
+  Object.assign(PROGRESS, p);
+}
 /** Back to the unlocks from before the save's were applied. */
 function undoSaveUnlocks(before) {
   const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
   return Promise.all([post('/api/progress', before.progress), post('/api/unlocked-alts', { unlocked: before.unlocked })]).then(() => {
-    Object.assign(PROGRESS, before.progress);
+    setProgress(before.progress);
     setUnlockedAlts(before.unlocked);
     renderMachines(); updMachBadge();
     document.dispatchEvent(new CustomEvent('progress-changed'));
@@ -917,7 +921,7 @@ function undoSaveUnlocks(before) {
 function applySaveUnlocks() {
   return fetch('/api/save-unlocks', { method: 'POST' }).then(r => r.json()).then(d => {
     if (d.error) throw new Error(d.error);
-    Object.assign(PROGRESS, d.progress);
+    setProgress(d.progress);
     setUnlockedAlts(d.unlocked);
     renderMachines(); updMachBadge();
     document.dispatchEvent(new CustomEvent('progress-changed'));

@@ -57,7 +57,14 @@ def put(p: Path, raw: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(raw)
-        os.replace(tmp, p)
+        for wait in (0.02, 0.1, 0.3, None):      # Windows: not while a virus scanner or another request has it open
+            try:
+                os.replace(tmp, p)
+                break
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
     except Exception:
         Path(tmp).unlink(missing_ok=True)
         raise

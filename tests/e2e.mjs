@@ -1348,6 +1348,23 @@ SUITES.build = async ({ B, api, chromium, stop, log }) => {
       await page.keyboard.press('Escape');
     });
 
+    await step('a save with a better miner: the factory on screen keeps the miners it was built with', async () => {
+      const progress = await api('/api/progress', { miner: 'Mk1' });
+      const coal = (await api('/api/map-nodes')).nodes.filter(n => n.r === 'Coal' && !n.w).slice(0, 1).map(n => n.id);
+      await api('/api/scenarios/pit', { name: 'Pit', resource_nodes: [{ resource: 'Coal', extractor: 'Miner', nodes: coal }] });   // no tier written down
+      await page.goto(B + '/?new'); await page.waitForFunction(() => document.querySelector('#bsolve')); await sleep(600);
+      await page.keyboard.press('Control+k'); await page.keyboard.type('pit'); await sleep(200); await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.getElementById('sc-name').value === 'Pit');
+      await page.route('**/api/save-file', r => r.fulfill({ json: { file: 'w.sav', nodes: [], unlocks: {}, changes: { miner: ['Mk1', 'Mk3'] } } }));
+      await page.route('**/api/save-unlocks', r => r.fulfill({ json: { progress: { ...progress, miner: 'Mk3' }, unlocked: [], before: { progress, unlocked: [] } } }));
+      const [its, best] = await page.evaluate(async () => {
+        const [state, unlocks] = await Promise.all([import('/frontend/state.js'), import('/frontend/unlocks.js')]);
+        await unlocks.uploadSave(new File(['x'], 'w.sav'));
+        return [state.SC.miner, state.PROGRESS.miner];
+      });
+      assert.deepEqual([its, best], ['Mk1', 'Mk3']);
+    });
+
     if (errors.length) { failed++; log('FAIL page errors:\n     ' + errors.join('\n     ')); }
     await browser.close();
     log(failed ? `\n${failed} failed` : '\nall passed');
