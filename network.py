@@ -92,7 +92,7 @@ def legs(rt: dict) -> List[tuple]:
 
 def _hops(rt: dict, src: str, dst: str) -> List[int]:
     """Which legs (indices into legs(rt)) a load from src to dst rides."""
-    st, L = stops(rt), legs(rt)
+    st = stops(rt)
     i, j = st.index(src), st.index(dst)
     if rt.get("loop") and len(st) > 2:
         n = len(st)
@@ -153,7 +153,7 @@ class _Net:
                 held = {it: r for it, r in held.items() if it not in sc.objective}
             items = {it for r in allowed[k].values() for it in (*r.inputs, *r.outputs)} \
                 | set(sc.available_resources) | set(by[k]["held"]) | set(nearby.get(k) or {})
-            for it in items:
+            for it in sorted(items):          # (in order: the same plan every time)
                 expr: Dict[object, float] = {}
                 for rk, r in allowed[k].items():
                     c = r.outputs.get(it, 0.0) - r.inputs.get(it, 0.0)
@@ -565,6 +565,6 @@ def compare_trades(sites: List[dict], routes: List[dict], recipes: Dict[str, Rec
             continue
         compare(sm)
         (trades if sm["score"] > 0.05 or sm["frees"] > 0.25 else quiet).append({"from": a, "to": b, "item": it, **sm})
-    trades.sort(key=lambda t: (-t["score"], -t["frees"]))
+    trades.sort(key=lambda t: (-t["score"], -t["frees"], t["from"], t["to"], t["item"]))
     return {"now": now, "all": best, "trades": trades[:most], "tried": len(cands),
             "no_effect": sorted({(q["from"], q["to"], q["item"]) for q in quiet})}

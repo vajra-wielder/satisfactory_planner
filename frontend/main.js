@@ -507,16 +507,18 @@ function loadSaved() {
 
 // Re-solving in order: progress in Your factories and the sidebar; when it
 // ends, the lists refresh and the open factory shows its new plan
-let _chainWasRunning = false;
+let chainDone = null;          // the last run whose end was taken in: a run can be over before it's looked at
 onChain(st => {
   const html = chainHTML(st);
   ['sv-chain-box', 'chain-side'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = html; });
-  if (_chainWasRunning && !st.running) {
-    loadSaved(); refreshOutputs();
-    if (LOADED_KEY && st.steps.some(x => x.key === LOADED_KEY)) { readUI(); if (!isDirty()) openScenario(LOADED_KEY); }
-  }
-  _chainWasRunning = st.running;
+  if (st.running) { chainDone ??= st.run - 1; return; }
+  const ended = chainDone !== null && chainDone !== st.run;
+  chainDone = st.run;
+  if (!ended) return;
+  loadSaved(); refreshOutputs();
+  if (LOADED_KEY && st.steps.some(x => x.key === LOADED_KEY)) { readUI(); if (!isDirty()) openScenario(LOADED_KEY); }
 });
+watchChain();
 document.addEventListener('resolve-chain', e => startChain(e.detail?.keys || null));
 
 // What each folded section holds, in its header: fold the long ones, still see what's there

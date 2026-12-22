@@ -26,8 +26,9 @@ from typing import Dict, List, Optional
 
 import yaml
 
+from planner import files
+
 HERE = Path(__file__).parent
-PROGRESS_PATH = HERE / "data" / "progress.yaml"
 GAME_PATH = HERE / "data" / "game.json"
 # The game's data: the map (every node, satellite and geyser) and its class
 # names, with what unlocks each recipe and machine (python supply.py unlocks)
@@ -107,18 +108,17 @@ def _clean_progress(raw: dict) -> dict:
 
 def load_progress() -> dict:
     try:
-        raw = yaml.safe_load(PROGRESS_PATH.read_text(encoding="utf-8")) if PROGRESS_PATH.exists() else None
+        raw = files.read(files.PROGRESS)
     except Exception:
-        raw = None
+        raw = None          # none yet
     return _clean_progress(raw)
 
 
 def save_progress(p: dict) -> dict:
     """Merge p into what's saved."""
     out = _clean_progress({**load_progress(), **(p if isinstance(p, dict) else {})})
-    PROGRESS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    PROGRESS_PATH.write_text("# progress.yaml — what you've unlocked, for every factory\n"
-                             + yaml.safe_dump(out, sort_keys=False), encoding="utf-8")
+    files.put(files.PROGRESS, ("# progress.yaml — what you've unlocked, for every factory\n"
+                              + yaml.safe_dump(out, sort_keys=False)).encode())
     return out
 
 
@@ -493,7 +493,7 @@ _ITEMS = {"IronPlateReinforced": "Reinforced_Iron_Plate", "SteelPlate": "Steel_B
           "HighSpeedWire": "Quickwire", "ComputerSuper": "Supercomputer", "SteelPlateReinforced": "Encased_Industrial_Beam",
           "AluminumPlate": "Alclad_Aluminum_Sheet", "AluminumCasing": "Aluminum_Casing", "FicsiteMesh": "Ficsite_Trigon",
           "IronScrew": "Screw", "CircuitBoard": "Circuit_Board", "CircuitBoardHighSpeed": "AI_Limiter",
-          "HighSpeedConnector": "High-Speed_Connector", "SAMFluctuator": "SAM_Fluctuator", "TimeCrystal": "Time_Crystal",
+          "SAMFluctuator": "SAM_Fluctuator", "TimeCrystal": "Time_Crystal",
           "CoolingSystem": "Cooling_System"}
 
 

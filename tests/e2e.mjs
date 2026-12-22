@@ -8,7 +8,9 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { cpus, tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 
@@ -40,22 +42,15 @@ const addGoal = async (page, kind = 'obj') => {
 const saveNow = async page => { await page.keyboard.press('Control+s'); await sleep(900); };
 // The planner on a throwaway folder: your scenarios, plans, board and unlocks are never touched
 const SERVE = `
-import shutil, sys, tempfile
+import sys
 from pathlib import Path
-import server, solver, supply
-d = Path(tempfile.mkdtemp(prefix="planner-test-")); (d / ".data").mkdir()
-server.SCENARIOS_DIR = solver.SCENARIOS_DIR = d
-server.RESULTS_DIR, server.HISTORY_DIR, server.BACKUP_DIR = d / ".results", d / ".history", d / ".backups"
-server.BOARD_PATH, server.UNLOCKED_PATH = d / ".data" / "board.yaml", d / ".data" / "unlocked_alts.yaml"
-server.SAVE_NODES_PATH, server.MAP_SETTINGS_PATH = d / ".data" / "save_nodes.json", d / ".data" / "map_image.json"
-server.LOGISTICS_PATH = d / ".data" / "logistics_costs.json"
-server.MAP_IMAGE_DIR, server.GAME_MAP_URL = d / ".data", None          # no map picture in the tests
-supply.PROGRESS_PATH = d / ".data" / "progress.yaml"
+import server, supply
+from planner import files, maps
+d = Path(sys.argv[2])
+files.use(d, d / ".data", d / ".backups")
+maps.GAME_MAP_URL = None          # no map picture in the tests
 supply.save_progress({"machines": ["Smelter", "Constructor", "Assembler", "Foundry", "Coal_Generator"]})
-try:
-    server.run(int(sys.argv[1]))
-finally:
-    shutil.rmtree(d, ignore_errors=True)
+server.run(int(sys.argv[1]))
 `;
 
 // ── sidebar ──────────────────────────────────────────────
@@ -332,7 +327,7 @@ SUITES.blackboard = async ({ B, api, chromium, stop, log }) => {
     });
     check('the map renders, the power grid at the top of its panel', async () => {
       await page.click('#bb-tabs button[data-tab="map"]'); await page.waitForSelector('#bb-map svg');
-      assert.ok(await page.locator('#bb-map [data-id]').count() > 500);
+      await page.waitForFunction(() => document.querySelectorAll('#bb-map [data-id]').length > 500, null, { timeout: 20000 });
       await page.waitForSelector('#bb-map .mp-power .bb-kpi');
       assert.match(await page.locator('#bb-map .mp-power').innerText(), /Power grid[\s\S]*MW made/);
     });
@@ -1666,12 +1661,14 @@ SUITES.trades = async ({ B, api, chromium, stop, log }) => {
 
 // ── The run ──────────────────────────────────────────────────────────────────
 const freePort = () => new Promise(res => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
-const AT_ONCE = Math.max(1, Math.min(3, (await import('node:os')).cpus().length - 1));
+const AT_ONCE = Math.max(1, Math.min(3, cpus().length - 1));
 const pick = process.argv.slice(2), names = pick.length ? pick : Object.keys(SUITES);
 const shared = await playwright.chromium.launch();
 async function run(name) {
   const port = await freePort(), B = `http://127.0.0.1:${port}`, lines = [];
-  const srv = spawn('python', ['-c', SERVE, String(port)], { cwd: ROOT, stdio: 'ignore' });
+  const dir = await mkdtemp(path.join(tmpdir(), 'planner-test-'));
+  const srv = spawn('python', ['-c', SERVE, String(port), dir], { cwd: ROOT, stdio: 'ignore' });
+  const gone = new Promise(res => srv.once('exit', res));
   const api = (p, body) => fetch(B + p, body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
   for (let i = 0; ; i++) { try { await fetch(B + '/api/progress'); break; } catch { if (i > 150) throw new Error('server did not start'); await sleep(100); } }
@@ -1684,7 +1681,8 @@ async function run(name) {
   const code = await new Promise(res => SUITES[name]({ B, api, chromium, stop: res, log: (...a) => lines.push(a.join(' ')) })
     .catch(e => { lines.push('FAIL ' + (e.stack || e)); res(1); }));
   srv.kill();
-  await Promise.all(pages.map(c => c.close().catch(() => {})));
+  await Promise.all([gone, ...pages.map(c => c.close().catch(() => {}))]);
+  await rm(dir, { recursive: true, force: true });
   console.log(`\n== ${name} (${((Date.now() - t0) / 1000).toFixed(1)} s)\n${lines.join('\n')}`);
   return code;
 }

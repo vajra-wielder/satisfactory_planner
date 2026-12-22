@@ -730,12 +730,10 @@ function applyFlows(flows, alts = {}) {
       document.dispatchEvent(new CustomEvent('factories-changed', { detail: { keys: d.changed || [] } }));
       if (!(d.changed || []).length) return;
       document.dispatchEvent(new CustomEvent('resolve-chain-watch'));
-      let seen = false;     // this run, not an earlier one
       const off = onChain(st => {
         const el = $('bb-chain');
         if (!el) { off(); return; }
-        if (st.running) seen = true;
-        if (!seen) return;
+        if (st.run < d.run) return;     // an earlier one
         el.innerHTML = said + chainHTML(st); wireUndo();
         if (!st.running) { off(); openBlackboard(); }
       });
@@ -827,7 +825,7 @@ function wireTrades(panel) {
  */
 
 // The full picture takes seconds to decode, so once it's here the browser cuts
-// it into the tiles the map shows from then on (server.py, _map_tiles): decoded
+// it into the tiles the map shows from then on (planner/maps.py): decoded
 // once, each tile cropped and scaled off the main thread, kept by the server…
 let TILES_FOR = null;          // the picture being cut (a new one is cut afresh)
 // (in a worker: nothing of it runs on the page's own thread)

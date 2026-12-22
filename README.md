@@ -606,8 +606,31 @@ the solver determines the optimal production plan automatically.
 
 ```text
 satisfactory-planner/
-├── server.py             HTTP server and API: scenarios, solves, plan cache, claims,
-│                         owed outputs, re-solve chain, history, save files, Blackboard
+├── server.py             the program to start: the window (or your browser), sending the
+│                         page, and handing each /api/ address to planner/
+├── planner/              the server's work: a file a subject, with its /api/ addresses
+│   ├── api.py            the table of addresses — @answers("GET", "/api/…") over the
+│   │                     function that answers
+│   ├── factories.py      the saved factories: listed, opened, saved (held to what's
+│   │                     free), renamed, deleted; what each makes and who takes it
+│   ├── solving.py        a solve as a job; what it was short of, alternates worth
+│   │                     unlocking, the sliders, the goal tree; alternates, shards and
+│   │                     sloops across every factory
+│   ├── plans.py          each factory's plan: kept, and used again while nothing changed
+│   ├── trade.py          what a factory owes the others and storage
+│   ├── chain.py          re-solving what's out of date, sources first
+│   ├── board.py          the Blackboard: cards, the power grid, what's to build, factories
+│   │                     planned as one network
+│   ├── savefile.py       your game's save: its nodes, unlocks, factories from it, how far
+│   │                     each plan is built
+│   ├── maps.py           the map's picture and its tiles
+│   ├── unlocks.py        your alternates and progress; what the page starts with
+│   ├── history.py        earlier versions of a factory
+│   ├── backup.py         backups, made and put back
+│   ├── clean.py          what the browser sends, made safe
+│   ├── game.py           recipes, machines, items, their names, what belts and lifts cost
+│   ├── store.py          the saved factories and the Blackboard's layout
+│   └── files.py          where each file is kept, read once a change, written whole
 ├── solver.py             the optimiser (OR-Tools: SCIP + GLOP)
 ├── supply.py             nodes, extractors, shards, imports → supply; shared unlocks;
 │                         a game save (nodes mined, unlocks, machines built, storage);

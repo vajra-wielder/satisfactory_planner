@@ -2,12 +2,16 @@
 factories together (claims, owed outputs, re-solve order, a network plan,
 history, reading a save), the Blackboard's data, the HTTP API with odd and
 bad input, and the supply (nodes, shards, wells, geysers, imports)."""
+import contextlib
+import io
 import json
 import math
+import re
 import shutil
 import struct
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -21,6 +25,9 @@ import network
 import server
 import solver
 import supply
+from planner import api, backup, board, chain, clean, factories, files, game, history, maps, plans, savefile, store, trade
+from planner.api import BadRequest
+from planner.game import ALL_ITEMS, ALL_RECIPES, MACHINE_META
 
 
 # ── Factories together: claims, owed outputs, re-solve order, a network plan, history, a save ──
@@ -28,30 +35,15 @@ class _Temp(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         (self.dir / ".data").mkdir()
-        self._keep = {k: getattr(server, k) for k in ("SCENARIOS_DIR", "RESULTS_DIR", "HISTORY_DIR", "BOARD_PATH",
-                                                      "UNLOCKED_PATH", "SAVE_NODES_PATH", "MAP_SETTINGS_PATH",
-                                                      "MAP_IMAGE_DIR", "BACKUP_DIR", "GAME_MAP_URL")}
-        self._prog = supply.PROGRESS_PATH
-        server.SCENARIOS_DIR = self.dir
-        server.RESULTS_DIR = self.dir / ".results"
-        server.HISTORY_DIR = self.dir / ".history"
-        server.BOARD_PATH = self.dir / ".data" / "board.yaml"
-        server.UNLOCKED_PATH = self.dir / ".data" / "unlocked_alts.yaml"   # none: not yours
-        server.SAVE_NODES_PATH = self.dir / ".data" / "save_nodes.json"
-        server.LOGISTICS_PATH = self.dir / ".data" / "logistics_costs.json"
-        server.MAP_SETTINGS_PATH = self.dir / ".data" / "map_image.json"
-        server.MAP_IMAGE_DIR = self.dir / ".data"
-        server.BACKUP_DIR = self.dir / ".backups"
-        server.GAME_MAP_URL = None   # never fetched in tests
-        supply.PROGRESS_PATH = self.dir / ".data" / "progress.yaml"   # not among the scenarios
-        server._mem_cache.clear()
+        files.use(self.dir, self.dir / ".data", self.dir / ".backups")
+        self._url, maps.GAME_MAP_URL = maps.GAME_MAP_URL, None   # never fetched in tests
+        plans.forget()
         supply.save_progress({"machines": ["Smelter", "Constructor", "Assembler", "Foundry", "Refinery"]})
 
     def tearDown(self):
-        for k, v in self._keep.items():
-            setattr(server, k, v)
-        supply.PROGRESS_PATH = self._prog
-        server._mem_cache.clear()
+        files.yours()
+        maps.GAME_MAP_URL = self._url
+        plans.forget()
         shutil.rmtree(self.dir)
 
     def save(self, key, **data):
@@ -61,9 +53,9 @@ class _Temp(unittest.TestCase):
 
     def plan(self, key, result, data):
         """Cache a plan for a saved factory as if it had been solved."""
-        s = server._build_scenario(data)
-        sig = server._signature(s, [])
-        server._cache_store(server._result_key(data["name"]), sig, sig, [], {"status": "Optimal", **result})
+        s = plans.build_scenario(data)
+        sig = plans.signature(s, [])
+        plans.keep(clean.key_of(data["name"]), sig, sig, [], {"status": "Optimal", **result})
 
 
 class Claims(_Temp):
@@ -74,20 +66,20 @@ class Claims(_Temp):
         b = {"name": "b", "resource_nodes": [],
              "from_factories": [{"item": "Plastic", "factory": "src", "rate": 20},
                                 {"item": "Plastic", "factory": "b", "rate": 5}]}   # from itself: dropped
-        cut = server._hold_claims("b", b)
+        cut = factories.hold_claims("b", b)
         self.assertEqual(b["from_factories"], [{"item": "Plastic", "factory": "src", "rate": 5.0}])
         self.assertEqual(cut[0]["kind"], "import")
         self.assertEqual(b["available_resources"], {"Plastic": 5.0})
         # storage can't take what others import
         s2 = {**src, "to_storage": [{"item": "Plastic", "rate": 30}]}
-        cut = server._hold_claims("src", s2)
+        cut = factories.hold_claims("src", s2)
         self.assertEqual(s2["to_storage"][0]["rate"], 15.0)
 
     def test_nodes_mined_once(self):
         a, b = [k for k, v in supply.map_nodes().items() if v["r"] == "Coal"][:2]
         self.save("x", resource_nodes=[{"resource": "Coal", "extractor": "Miner", "nodes": [a]}])
         y = {"name": "y", "resource_nodes": [{"resource": "Coal", "extractor": "Miner", "nodes": [a, b]}]}
-        cut = server._hold_claims("y", y)
+        cut = factories.hold_claims("y", y)
         self.assertEqual(y["resource_nodes"][0]["nodes"], [b])
         self.assertEqual([c["kind"] for c in cut], ["node"])
 
@@ -97,25 +89,25 @@ class Claims(_Temp):
         self.save("a", from_factories=[{"item": "Plastic", "factory": "src", "rate": 25},
                                        {"item": "Rubber", "factory": "src", "rate": 30},
                                        {"item": "Fuel", "factory": "src", "rate": 2}])
-        claims = server._claims(server._scenario_files())
-        owed = server._owed("src", claims, server._build_scenario(src))
+        claims = trade.all_claims(store.factories())
+        owed = trade.owed_by("src", claims, plans.build_scenario(src))
         # an exact amount stays exact; an at-most caps what's owed
         self.assertEqual(owed, {"Plastic": 35.0, "Rubber": 15.0})
         ok = {"result": {"sink_nodes": {"Plastic": 40, "Rubber": 15}}, "owed": {"Plastic": 35.0}}
-        self.assertTrue(server._owed_ok(ok, owed, {}))                 # solved owing less, makes enough
-        self.assertFalse(server._owed_ok({**ok, "owed": {"Plastic": 50.0}}, owed, {}))   # solved owing more
-        self.assertFalse(server._owed_ok({"result": {"sink_nodes": {"Plastic": 20}}}, owed, {}))
+        self.assertTrue(trade.still_serves(ok, owed, {}))                 # solved owing less, makes enough
+        self.assertFalse(trade.still_serves({**ok, "owed": {"Plastic": 50.0}}, owed, {}))   # solved owing more
+        self.assertFalse(trade.still_serves({"result": {"sink_nodes": {"Plastic": 20}}}, owed, {}))
 
     def test_owed_from_supply_comes_off_it(self):
         # sending on raw ore: less ore for itself, not ore it must "make"
-        s = server._build_scenario({"name": "m", "available_resources": {"Iron_Ore": 300, "Water": 100},
+        s = plans.build_scenario({"name": "m", "available_resources": {"Iron_Ore": 300, "Water": 100},
                                     "unlimited_resources": ["Water"], "objective": {"Iron_Plate": 1}})
-        run = server._with_owed(s, {"Iron_Ore": 120.0, "Water": 50.0, "Iron_Rod": 5.0})
+        run = trade.with_owed(s, {"Iron_Ore": 120.0, "Water": 50.0, "Iron_Rod": 5.0})
         self.assertEqual(run.available_resources["Iron_Ore"], 180.0)
         self.assertEqual(run.available_resources["Water"], 100)          # unlimited stays so
         self.assertEqual(run.min_produce, {"Iron_Rod": 5.0})
         plan = {"flows": [{"inputs": {"Iron_Ore": 200}, "outputs": {"Iron_Ingot": 200}}]}
-        self.assertEqual(server._owed_short(plan, {"Iron_Ore": 120.0}, {"Iron_Ore": 300}), {"Iron_Ore": 20.0})
+        self.assertEqual(trade.falls_short(plan, {"Iron_Ore": 120.0}, {"Iron_Ore": 300}), {"Iron_Ore": 20.0})
 
 
 class Spare(_Temp):
@@ -127,27 +119,27 @@ class Spare(_Temp):
         plan = {"flows": [{"machine": "Smelter", "inputs": {"Iron_Ore": 100.0}, "outputs": {"Iron_Ingot": 100.0}}],
                 "sink_nodes": {"Iron_Ingot": 100.0}, "status": "Optimal"}
         self.plan("src", plan, src)
-        out = server._factory_outputs()
+        out = factories.outputs()
         f = next(x for x in out["factories"] if x["key"] == "src")
         self.assertEqual(f["spare"], {"Iron_Ore": 200.0})            # water is unlimited: not spare
         self.assertEqual(f["made"]["Iron_Ore"], 200.0)
         # a factory nearby takes it — no more than is spare
         b = {"name": "b", "resource_nodes": [], "from_factories": [{"item": "Iron_Ore", "factory": "src", "rate": 250}]}
-        cut = server._hold_claims("b", b)
+        cut = factories.hold_claims("b", b)
         self.assertEqual(b["from_factories"][0]["rate"], 200.0)
         self.assertEqual(cut[0]["kind"], "import")
         self.save("b", **{k: v for k, v in b.items() if k != "name"})
         # the source's plan still stands: it uses 100 of the 300 and sends 200 on
-        _, res = server._factory_plan("src")
+        _, res = plans.of_factory("src")
         self.assertIsNotNone(res)
-        self.assertEqual(server._owed("src", server._claims(server._scenario_files()), server._build_scenario(src)),
+        self.assertEqual(trade.owed_by("src", trade.all_claims(store.factories()), plans.build_scenario(src)),
                          {"Iron_Ore": 200.0})
         # where a factory is: the middle of its nodes
         w = self.save("w", resource_nodes=[{"resource": "Iron_Ore", "extractor": "Miner", "nodes": ids}])
         known = supply.map_nodes()
-        self.assertEqual(server._where(w), [round((known[ids[0]]["x"] + known[ids[1]]["x"]) / 2),
+        self.assertEqual(factories.where(w), [round((known[ids[0]]["x"] + known[ids[1]]["x"]) / 2),
                                            round((known[ids[0]]["y"] + known[ids[1]]["y"]) / 2)])
-        self.assertIsNone(server._where(src))
+        self.assertIsNone(factories.where(src))
 
 
 class Chain(_Temp):
@@ -156,9 +148,40 @@ class Chain(_Temp):
         self.save("b", from_factories=[{"item": "X", "factory": "a", "rate": 1}])
         self.save("a")
         self.save("other")
-        files = server._scenario_files()
-        self.assertEqual(server._chain_order(files, ["a"]), ["a", "b", "c"])
-        self.assertEqual(server._chain_order(files, ["b"]), ["b", "c"])
+        saved = store.factories()
+        self.assertEqual(chain.in_order(saved, ["a"]), ["a", "b", "c"])
+        self.assertEqual(chain.in_order(saved, ["b"]), ["b", "c"])
+
+    def test_a_run_is_numbered_and_joined(self):
+        # each run has its number, so the page knows the one it asked for even when it's
+        # over before it looks; what's asked for meanwhile joins it, sources still first
+        self.save("a")
+        self.save("b", from_factories=[{"item": "X", "factory": "a", "rate": 1}])
+        self.save("c", from_factories=[{"item": "X", "factory": "b", "rate": 1}])
+        at, go, solved = threading.Event(), threading.Event(), []
+
+        def solve(key, step):
+            solved.append(key)
+            at.set()
+            go.wait(10)
+            step["status"] = "Optimal"
+        real, chain._solve = chain._solve, solve
+        try:
+            was = chain.status()["run"]
+            self.assertEqual(chain.start(["b"]), {"todo": ["b", "c"], "run": was + 1})
+            at.wait(10)
+            self.assertEqual(chain.start(["a"]), {"todo": ["a", "b", "c"], "run": was + 1})    # b is being solved: again, after a
+            go.set()
+            for _ in range(200):
+                if not chain.status()["running"]:
+                    break
+                time.sleep(0.01)
+        finally:
+            chain._solve = real
+        self.assertEqual(solved, ["b", "a", "b", "c"])
+        st = chain.status()
+        self.assertEqual((st["run"], st["running"], [s["status"] for s in st["steps"]]), (was + 1, False, ["Optimal"] * 4))
+        self.assertEqual(chain.start(["none"]), {"todo": [], "run": was + 1})                 # nothing to do: no new run
 
     def test_apply_network(self):
         self.save("src", resource_nodes=[])
@@ -166,24 +189,22 @@ class Chain(_Temp):
                                          {"resource": "Coal", "extractor": "fixed", "rate": 50}],
                   from_factories=[{"item": "Rubber", "factory": "src", "rate": 9},
                                   {"item": "Wire", "factory": "elsewhere", "rate": 3}])
-        before = {}
-        changed = server._apply_network([{"from": "src", "to": "dst", "item": "Plastic", "rate": 40}],
-                                        {"dst": ["Alt_Recycled_Rubber"]}, before)
-        self.assertEqual(changed, ["dst"])
-        self.assertEqual(list(before), ["dst"])                                       # the version to undo to
+        before = board.apply_network([{"from": "src", "to": "dst", "item": "Plastic", "rate": 40}],
+                                     {"dst": ["Alt_Recycled_Rubber"]})
+        self.assertEqual(list(before), ["dst"])                                       # changed: and the version to undo to
         d = yaml.safe_load((self.dir / "dst.yaml").read_text())
         self.assertEqual(d["from_factories"], [{"item": "Wire", "factory": "elsewhere", "rate": 3},
                                                {"item": "Plastic", "factory": "src", "rate": 40}])
         self.assertEqual([n["resource"] for n in d["resource_nodes"]], ["Coal"])     # the typed Plastic went
         self.assertEqual(d["alternate_recipes_enabled"], ["Alt_Recycled_Rubber"])
-        self.assertEqual(len(server._history("dst")), 1)                             # the old one is kept
-        kept = yaml.safe_load((server.HISTORY_DIR / "dst" / f"{before['dst']}.yaml").read_text())
+        self.assertEqual(len(history.versions("dst")), 1)                             # the old one is kept
+        kept = yaml.safe_load((files.HISTORY / "dst" / f"{before['dst']}.yaml").read_text())
         self.assertEqual(kept["from_factories"][0]["item"], "Rubber")                # it is the one from before
 
 
 class FloorLayout(_Temp):
     def test_the_layout_is_kept_to_what_it_is(self):
-        out = server._clean_scenario({"name": "f", "floor_layout": {
+        out = clean.scenario({"name": "f", "floor_layout": {
             "floors": [{"w": 0, "d": 500}, "x", {"w": "6"}],
             "blocks": [{"line": "Iron_Plate", "floor": 9, "x": 3.6, "y": -2, "count": 0, "rot": 7, "cols": 3},
                        {"line": 5}, {"line": "Iron_Rod", "x": "a"}]}})
@@ -191,14 +212,14 @@ class FloorLayout(_Temp):
         self.assertEqual(fl["floors"], [{"w": 1, "d": 60}, {"w": 6, "d": 12}])
         self.assertEqual(fl["blocks"][0], {"id": 1, "line": "Iron_Plate", "floor": 1, "x": 4, "y": -2, "count": 1, "cols": 3, "rot": 3})
         self.assertEqual([b["line"] for b in fl["blocks"]], ["Iron_Plate", "Iron_Rod"])
-        self.assertIsNone(server._clean_scenario({"name": "f", "floor_layout": "junk"})["floor_layout"])
+        self.assertIsNone(clean.scenario({"name": "f", "floor_layout": "junk"})["floor_layout"])
         # what the layout takes besides the machines: whole items, nothing else kept
-        fl = server._clean_scenario({"name": "f", "floor_layout": {"floors": [{"w": 4, "d": 4}], "blocks": [],
+        fl = clean.scenario({"name": "f", "floor_layout": {"floors": [{"w": 4, "d": 4}], "blocks": [],
             "parts": {"materials": {"Iron_Plate": 12.2, "Concrete": 0, "x": "y"}, "mw": 3.14159, "junk": 1}}})["floor_layout"]
         self.assertEqual(fl["parts"], {"materials": {"Iron_Plate": 13}, "mw": 3.1})
         # where it's built isn't what it makes: the plan's signature doesn't change
         a = solver.Scenario(name="f", objective={"Iron_Plate": 1})
-        self.assertEqual(server._signature(a), server._signature(a))
+        self.assertEqual(plans.signature(a), plans.signature(a))
         self.assertNotIn("floor_layout", solver.Scenario.__dataclass_fields__)
 
 
@@ -213,11 +234,11 @@ class SaveSites(_Temp):
         far = max((n for n in known.values() if n["r"] == "Crude_Oil" and not n.get("w")),
                   key=lambda n: (n["x"] - iron[0]["x"]) ** 2 + (n["y"] - iron[0]["y"]) ** 2)
         x, y = iron[0]["x"], iron[0]["y"]
-        server.SAVE_NODES_PATH.parent.mkdir(parents=True, exist_ok=True)
-        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "w.sav", "nodes": [iron[0]["id"], near[0]["id"], far["id"]],
+        files.SAVE_NODES.parent.mkdir(parents=True, exist_ok=True)
+        files.SAVE_NODES.write_text(json.dumps({"file": "w.sav", "nodes": [iron[0]["id"], near[0]["id"], far["id"]],
             "machines": [["Smelter", "Iron_Ingot", x + 20, y], ["Constructor", "Iron_Plate", x + 30, y], ["Constructor", "Iron_Rod", x + 40, y]]}))
-        sites = server._save_sites()
-        self.assertEqual(len(sites), 2 if math.hypot(near[0]["x"] - x, near[0]["y"] - y) <= server._SITE_GAP else 3)
+        sites = savefile.sites()
+        self.assertEqual(len(sites), 2 if math.hypot(near[0]["x"] - x, near[0]["y"] - y) <= savefile.SITE_GAP else 3)
         first = sites[0] if sites[0]["machines"] else next(s for s in sites if s["machines"])
         self.assertEqual(first["machines"], 3)
         self.assertEqual(first["goals"], {"Iron_Plate": 1, "Iron_Rod": 1})          # ingots are used there: not a goal
@@ -226,10 +247,10 @@ class SaveSites(_Temp):
         self.assertEqual(oil["scenario"]["resource_nodes"][0]["extractor"], "Oil_Extractor")
         # a node a factory already mines is in no site
         self.save("mine", resource_nodes=[{"resource": "Crude_Oil", "extractor": "Oil_Extractor", "nodes": [far["id"]]}])
-        self.assertFalse(any("Crude_Oil" in s["resources"] for s in server._save_sites()))
+        self.assertFalse(any("Crude_Oil" in s["resources"] for s in savefile.sites()))
         # made: saved as a factory with its nodes and goals
         first_key = first["key"]
-        data = server._clean_scenario(first["scenario"])
+        data = clean.scenario(first["scenario"])
         self.assertEqual(data["objective"], {"Iron_Plate": 1, "Iron_Rod": 1})
         self.assertTrue(first_key.startswith("iron_plate_site"))
 
@@ -237,33 +258,33 @@ class SaveSites(_Temp):
 class History(_Temp):
     def test_saved_by_itself_keeps_one_version_per_spell_of_work(self):
         d = self.save("w", objective={"Plastic": 1})
-        self.assertEqual(server._history_keep("w", {**d, "notes": "a"}, auto=True), "")     # moments after the last save
-        import os, time
+        self.assertEqual(history.keep("w", {**d, "notes": "a"}, auto=True), "")     # moments after the last save
+        import os
         p = self.dir / "w.yaml"
-        os.utime(p, (time.time() - 2 * server._HISTORY_GAP,) * 2)                         # back after a break
-        self.assertNotEqual(server._history_keep("w", {**d, "notes": "b"}, auto=True), "")
-        self.assertNotEqual(server._history_keep("w", {**d, "notes": "c"}), "")           # Ctrl+S: always
+        os.utime(p, (time.time() - 2 * history.GAP,) * 2)                         # back after a break
+        self.assertNotEqual(history.keep("w", {**d, "notes": "b"}, auto=True), "")
+        self.assertNotEqual(history.keep("w", {**d, "notes": "c"}), "")           # Ctrl+S: always
 
     def test_keeps_confirmed_and_latest_changes(self):
         d = self.save("h", objective={"Plastic": 1}, from_factories=[{"item": "Fuel", "factory": "oil", "rate": 10}])
-        self.assertEqual(server._history_keep("h", dict(d)), "")            # unchanged: nothing kept
-        first = server._history_keep("h", {**d, "objective": {"Plastic": 2}})
+        self.assertEqual(history.keep("h", dict(d)), "")            # unchanged: nothing kept
+        first = history.keep("h", {**d, "objective": {"Plastic": 2}})
         self.assertTrue(first)
-        server._history_confirm("h", first, True)
+        history.confirm("h", first, True)
         for i in range(8):
-            server._history_keep("h", {**d, "notes": str(i)})
+            history.keep("h", {**d, "notes": str(i)})
             self.save("h", **{**d, "notes": str(i)})
-        ids = [v["id"] for v in server._history("h")]
+        ids = [v["id"] for v in history.versions("h")]
         self.assertEqual(len(ids), 6)                                       # 5 latest + the confirmed one
         self.assertIn(first, ids)
-        server._history_confirm("h", "current", True)
-        self.assertEqual(sum(v["confirmed"] for v in server._history("h")), 2)
+        history.confirm("h", "current", True)
+        self.assertEqual(sum(v["confirmed"] for v in history.versions("h")), 2)
         for _ in range(3):
-            server._history_confirm("h", ids[1 + _], True)
-        with self.assertRaises(server._BadRequest):                        # 5 at most
-            server._history_confirm("h", ids[-2], True)
-        server._history_confirm("h", first, False)
-        self.assertNotIn(first, [v["id"] for v in server._history("h") if v["confirmed"]])
+            history.confirm("h", ids[1 + _], True)
+        with self.assertRaises(BadRequest):                        # 5 at most
+            history.confirm("h", ids[-2], True)
+        history.confirm("h", first, False)
+        self.assertNotIn(first, [v["id"] for v in history.versions("h") if v["confirmed"]])
 
     def test_says_what_restoring_changes(self):
         cur = {"name": "a", "objective": {"Plastic": 1}, "alternate_recipes_enabled": ["Alt_Recycled_Rubber"],
@@ -272,10 +293,10 @@ class History(_Temp):
         old = {"name": "a", "objective": {"Plastic": 1, "Rubber": 2}, "alternate_recipes_enabled": [],
                "from_factories": [{"item": "Fuel", "factory": "oil", "rate": 40}],
                "resource_nodes": [{"resource": "Coal", "extractor": "fixed", "rate": 120}]}
-        self.assertEqual(server._diff(cur, old), [
+        self.assertEqual(history.diff(cur, old), [
             "+ goal Rubber 2", "supply Coal: 60 → 120/min", "Fuel from oil: 25 → 40/min",
             "− Alt Recycled Rubber", "power cap: 300 → —"])
-        self.assertEqual(server._diff(cur, cur), [])
+        self.assertEqual(history.diff(cur, cur), [])
 
 
 class Grid(_Temp):
@@ -285,47 +306,47 @@ class Grid(_Temp):
         self.plan("a", flows(100.0), a)
         p = self.save("p", resource_nodes=[], objective={"Power": 1})
         self.plan("p", flows(-150.0), p)
-        g = server._grid_status()
+        g = board.grid_status()
         self.assertEqual((g["spare"], g["rose"]), (50.0, []))
         a = self.save("a", resource_nodes=[], objective={"Iron_Ingot": 2})   # changed and re-solved: draws more
         self.plan("a", flows(400.0), a)
-        g = server._grid_status()
+        g = board.grid_status()
         self.assertEqual(g["spare"], -250.0)
         self.assertEqual(g["rose"], [{"key": "a", "name": "a", "was": 100.0, "now": 400.0}])
 
 
 class Backup(_Temp):
     def test_round_trip(self):
-        import zipfile, io
+        import zipfile
         a = self.save("a", objective={"Plastic": 1})
-        server._history_keep("a", {**a, "notes": "x"})
-        server._save_board({"positions": {"a": {"x": 1, "y": 2}}, "routes": [], "geysers": []})
-        (server.MAP_IMAGE_DIR / "map_image.png").write_bytes(b"png")
-        made = server._backup_make()
-        self.assertEqual([b["file"] for b in server._backups()], [made.name])
+        history.keep("a", {**a, "notes": "x"})
+        store.save_board({"positions": {"a": {"x": 1, "y": 2}}, "routes": [], "geysers": []})
+        (files.DATA / "map_image.png").write_bytes(b"png")
+        made = backup.make()
+        self.assertEqual([b["file"] for b in backup.made()], [made.name])
         # things change, then the backup goes back
         self.save("b")
         (self.dir / "a.yaml").unlink()
         was = supply.load_progress()
         supply.save_progress({"machines": ["Smelter"]})
-        out = server._backup_restore(made.read_bytes())
+        out = backup.restore(made.read_bytes())
         self.assertEqual(out["factories"], 1)
         self.assertEqual(sorted(p.stem for p in self.dir.glob("*.yaml")), ["a"])
-        self.assertEqual(len(server._history("a")), 1)
-        self.assertEqual(server._load_board()["positions"], {"a": {"x": 1.0, "y": 2.0}})
+        self.assertEqual(len(history.versions("a")), 1)
+        self.assertEqual(store.load_board()["positions"], {"a": {"x": 1.0, "y": 2.0}})
         self.assertEqual(supply.load_progress(), was)
-        self.assertEqual((server.MAP_IMAGE_DIR / "map_image.png").read_bytes(), b"png")
-        self.assertTrue((server.BACKUP_DIR / out["before"]).exists())          # what was there is kept too
+        self.assertEqual((files.DATA / "map_image.png").read_bytes(), b"png")
+        self.assertTrue((files.BACKUPS / out["before"]).exists())          # what was there is kept too
         # anything else in a zip is refused
         for names in (["../evil.yaml"], ["scenarios/../../x.yaml"], ["solver.py"], []):
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
                 for n in names:
                     z.writestr(n, "x")
-            with self.assertRaises(server._BadRequest):
-                server._backup_restore(buf.getvalue())
-        with self.assertRaises(server._BadRequest):
-            server._backup_restore(b"not a zip")
+            with self.assertRaises(BadRequest):
+                backup.restore(buf.getvalue())
+        with self.assertRaises(BadRequest):
+            backup.restore(b"not a zip")
         self.assertEqual(sorted(p.stem for p in self.dir.glob("*.yaml")), ["a"])
 
 
@@ -389,13 +410,13 @@ class Save(unittest.TestCase):
         self.assertEqual(got["stock"], {"Desc_IronPlate": 500})
         self.assertEqual(got["logistics"], [{"c": "Conveyor_Splitter", "x": 125.0, "y": -40.0}])   # a part the floor plan counts
         self.assertEqual(supply.recipe_keys()["Recipe_IngotIron"], "Iron_Ingot")
-        self.assertEqual(supply.item_key("Desc_IronPlateReinforced", server.ALL_ITEMS), "Reinforced_Iron_Plate")
-        self.assertEqual(supply.item_key("Desc_IronPlate", server.ALL_ITEMS), "Iron_Plate")
+        self.assertEqual(supply.item_key("Desc_IronPlateReinforced", ALL_ITEMS), "Reinforced_Iron_Plate")
+        self.assertEqual(supply.item_key("Desc_IronPlate", ALL_ITEMS), "Iron_Plate")
+        self.assertEqual(supply.item_key("Desc_HighSpeedConnector", ALL_ITEMS), "High_Speed_Connector")
 
 
 class BuildProgress(_Temp):
     def test_machines_count_toward_the_nearest_factory(self):
-        import json
         iron = [k for k, v in supply.map_nodes().items() if v["r"] == "Iron_Ore" and not v.get("w")]
         a, b = supply.map_nodes()[iron[0]], None
         far = next(k for k in iron if abs(supply.map_nodes()[k]["x"] - a["x"]) > 1500)
@@ -403,48 +424,46 @@ class BuildProgress(_Temp):
         for key, node in (("west", iron[0]), ("east", far)):
             _solved(self, key, resource_nodes=[{"resource": "Iron_Ore", "extractor": "Miner", "nodes": [node]}],
                     objective={"Iron_Ingot": 1})
-        need = server._factory_plan("west")[1]["flows"][0]["machines_final"]
+        need = plans.of_factory("west")[1]["flows"][0]["machines_final"]
         # all the smelters stand by the west factory's node, and its miner is placed; one more by the east
         machines = [["Smelter", "Iron_Ingot", a["x"] + 20, a["y"]] for _ in range(need + 1)]
         machines.append({"m": "Smelter", "r": "Iron_Ingot", "x": b["x"], "y": b["y"] + 10})   # a row as saved before
-        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "x.sav", "nodes": [iron[0]], "machines": machines,
+        files.SAVE_NODES.write_text(json.dumps({"file": "x.sav", "nodes": [iron[0]], "machines": machines,
                                                       "stock": {"Iron_Rod": 5}}))
-        p = server._build_progress()
+        p = savefile.build_progress()
         west, east = p["factories"]["west"], p["factories"]["east"]
         self.assertEqual(west["lines"]["Iron_Ingot"], [need, need])
         self.assertEqual(west["machines_left"], {})
         self.assertEqual(west["extractors_left"], {})
         # the spare one by the west goes to the east, past its own: 2 of them
         self.assertEqual(east["lines"]["Iron_Ingot"][1], 2)
-        self.assertEqual(east["machines_left"]["Smelter"], server._factory_plan("east")[1]["flows"][0]["machines_final"] - 2)
+        self.assertEqual(east["machines_left"]["Smelter"], plans.of_factory("east")[1]["flows"][0]["machines_final"] - 2)
         self.assertEqual(sum(east["extractors_left"].values()), 1)       # its node isn't mined
         self.assertGreater(east["materials_left"]["Iron_Rod"], 0)
         self.assertEqual(p["stock"], {"Iron_Rod": 5})
         self.assertEqual(p["spare"], 0)
-        server.SAVE_NODES_PATH.write_text(json.dumps({"nodes": []}))      # a save from before: nothing to say
-        self.assertFalse(server._build_progress()["read"])
+        files.SAVE_NODES.write_text(json.dumps({"nodes": []}))      # a save from before: nothing to say
+        self.assertFalse(savefile.build_progress()["read"])
 
     def test_where_a_factorys_machines_stand(self):
         # for its floor plan: each of its machines in the save, where it stands, how high, which way it faces
-        import json
         iron = [k for k, v in supply.map_nodes().items() if v["r"] == "Iron_Ore" and not v.get("w")]
         a = supply.map_nodes()[iron[0]]
         _solved(self, "west", resource_nodes=[{"resource": "Iron_Ore", "extractor": "Miner", "nodes": [iron[0]]}],
                 objective={"Iron_Ingot": 1})
-        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "x.sav", "nodes": [iron[0]],
+        files.SAVE_NODES.write_text(json.dumps({"file": "x.sav", "nodes": [iron[0]],
             "machines": [["Smelter", "Iron_Ingot", a["x"] + 20, a["y"], 4.0, 90.0], ["Smelter", "Iron_Ingot", a["x"] + 26, a["y"], 4.0, 90.0],
                          ["Smelter", "Iron_Ingot", a["x"] + 20, a["y"], 20.0, 0.0]]}))
-        ms = server._build_progress("west")["factories"]["west"]["machines_at"]
+        ms = savefile.build_progress("west")["factories"]["west"]["machines_at"]
         self.assertEqual(sorted((m["z"], m["yaw"]) for m in ms), [(4.0, 90.0), (4.0, 90.0), (20.0, 0.0)])
         self.assertTrue(all(m["line"] == "Iron_Ingot" and m["m"] == "Smelter" for m in ms))
-        self.assertNotIn("machines_at", server._build_progress()["factories"]["west"])     # only when asked
+        self.assertNotIn("machines_at", savefile.build_progress()["factories"]["west"])     # only when asked
         # a read from before heights were kept: said so, so it's read again
-        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "x.sav", "nodes": [], "machines": [["Smelter", "Iron_Ingot", a["x"] + 20, a["y"]]]}))
-        self.assertIsNone(server._build_progress("west")["factories"]["west"]["machines_at"][0]["z"])
+        files.SAVE_NODES.write_text(json.dumps({"file": "x.sav", "nodes": [], "machines": [["Smelter", "Iron_Ingot", a["x"] + 20, a["y"]]]}))
+        self.assertIsNone(savefile.build_progress("west")["factories"]["west"]["machines_at"][0]["z"])
 
     def test_the_floor_plans_parts_count_too(self):
         # splitters by its machines count for it, one far off doesn't; belts count as you tick them
-        import json, yaml
         iron = [k for k, v in supply.map_nodes().items() if v["r"] == "Iron_Ore" and not v.get("w")]
         a = supply.map_nodes()[iron[0]]
         _solved(self, "west", resource_nodes=[{"resource": "Iron_Ore", "extractor": "Miner", "nodes": [iron[0]]}],
@@ -454,14 +473,14 @@ class BuildProgress(_Temp):
                              "parts": {"materials": {}, "rows": {"Conveyor_Splitter": {"n": 5, "cost": {"Iron_Plate": 2, "Cable": 2}},
                                                                  "belt:Mk1": {"n": 100, "cost": {"Iron_Plate": 0.5}}}}}
         (self.dir / "west.yaml").write_text(yaml.safe_dump(d))
-        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "x.sav", "nodes": [iron[0]],
+        files.SAVE_NODES.write_text(json.dumps({"file": "x.sav", "nodes": [iron[0]],
             "machines": [["Smelter", "Iron_Ingot", a["x"] + 20, a["y"]]],
             "logistics": [["Conveyor_Splitter", a["x"] + 25, a["y"]], ["Conveyor_Splitter", a["x"] + 30, a["y"] + 5],
                           ["Conveyor_Splitter", a["x"] + 2000, a["y"]]]}))
-        west = server._build_progress()["factories"]["west"]
+        west = savefile.build_progress()["factories"]["west"]
         self.assertEqual(west["parts"], {"Conveyor_Splitter": [5, 2], "belt:Mk1": [100, 100]})
         self.assertEqual(west["parts_got"], {"Conveyor_Splitter": 2})
-        smelter = (server.MACHINE_META["Smelter"]["build_cost"]).get("Cable", 0) * (west["machines_left"].get("Smelter", 0))
+        smelter = (MACHINE_META["Smelter"]["build_cost"]).get("Cable", 0) * (west["machines_left"].get("Smelter", 0))
         self.assertEqual(west["materials_left"].get("Cable", 0), smelter + 6)          # 3 splitters still to build
 
     def test_costs_from_the_games_own_file(self):
@@ -473,17 +492,17 @@ class BuildProgress(_Temp):
                 {"NativeClass": "x", "Classes": [{"ClassName": "Build_ConveyorBeltMk1_C", "mSpeed": "120.000000"},
                                                  {"ClassName": "Build_PipelinePumpMk2_C", "mDesignHeadLift": "5000.000000"}]}]
         raw = json.dumps(docs).encode("utf-16")
-        got = supply.logistics_from(raw, server.ALL_ITEMS)
+        got = supply.logistics_from(raw, ALL_ITEMS)
         self.assertEqual(got["belt_per_m"], {"Mk1": {"Iron_Plate": 1.5}})
         self.assertEqual(got["parts"]["Conveyor_Splitter"], {"cost": {"Iron_Plate": 4, "Cable": 1}})
         self.assertEqual(got["parts"]["Pipeline_Pump_Mk2"], {"head_m": 50.0})
         self.assertEqual(got["belt_speed_mps"], {"Mk1": 1.2})
         with self.assertRaises(ValueError):
-            supply.logistics_from(b"not json", server.ALL_ITEMS)
+            supply.logistics_from(b"not json", ALL_ITEMS)
         # kept as yours, over the game data's
-        server.LOGISTICS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        server.LOGISTICS_PATH.write_text(json.dumps({**got, "_file": "en-US.json"}))
-        mine = server._logistics()
+        files.LOGISTICS.parent.mkdir(parents=True, exist_ok=True)
+        files.LOGISTICS.write_text(json.dumps({**got, "_file": "en-US.json"}))
+        mine = game.logistics()
         self.assertEqual(mine["belt_per_m"]["Mk1"], {"Iron_Plate": 1.5})
         self.assertEqual(mine["belt_per_m"]["Mk3"], network.LOGISTICS["belt_per_m"]["Mk3"])
         self.assertEqual(mine["parts"]["Pipeline_Pump_Mk2"]["head_m"], 50.0)
@@ -495,11 +514,11 @@ class BuildProgress(_Temp):
 def _solved(t, key, **data):
     """Save a factory and cache a real plan for it, as solving it would."""
     d = t.save(key, **data)
-    s = server._build_scenario(d)
-    r = solver.solve(s, server.ALL_RECIPES, server.MACHINE_META)
-    res = solver.result_to_dict(r, s, server.MACHINE_META)
-    sig = server._signature(s, [])
-    server._cache_store(server._result_key(d["name"]), sig, sig, [], res)
+    s = plans.build_scenario(d)
+    r = solver.solve(s, ALL_RECIPES, MACHINE_META)
+    res = solver.result_to_dict(r, s, MACHINE_META)
+    sig = plans.signature(s, [])
+    plans.keep(clean.key_of(d["name"]), sig, sig, [], res)
     return d, res
 
 
@@ -509,7 +528,6 @@ MACHINES = ["Smelter", "Constructor", "Assembler", "Coal_Generator"]
 class Cards(_Temp):
     def setUp(self):
         super().setUp()
-        import supply
         supply.save_progress({"machines": MACHINES})
         # iron makes plates and rods; frames (no iron ore) builds reinforced plates
         # from iron's plates and rods; the depot stores rods
@@ -522,14 +540,14 @@ class Cards(_Temp):
                 objective={"Reinforced_Iron_Plate": 1})
 
     def test_cards(self):
-        cards = {c["key"]: c for c in server._blackboard_factories()}
+        cards = {c["key"]: c for c in board.cards()}
         self.assertEqual(set(cards), {"iron", "wires"})
         iron, wires = cards["iron"], cards["wires"]
         self.assertTrue(iron["solved"] and wires["solved"])
         self.assertGreater(iron["exports"]["Iron_Plate"], 30)
         # who takes what from iron, storage included
         self.assertEqual(iron["taken_by"]["Iron_Plate"], {"wires": 30.0})
-        self.assertEqual(iron["taken_by"]["Iron_Rod"], {"wires": 5.0, server.STORAGE: 10.0})
+        self.assertEqual(iron["taken_by"]["Iron_Rod"], {"wires": 5.0, trade.STORAGE: 10.0})
         self.assertEqual(iron["storage"], {"Iron_Rod": 10.0})
         # what wires imports, and from where (the flows the bands draw)
         self.assertEqual(sorted((s["item"], s["factory"], s["rate"]) for s in wires["sources"]),
@@ -546,42 +564,40 @@ class Cards(_Temp):
     def test_import_past_free_comes_out_of_storage(self):
         # iron makes 15 rods: 5 to wires, 10 stored — none free. Importing 8 more
         # takes them out of iron's storage, and iron is saved so
-        import yaml
         data = {"name": "frames", "from_factories": [{"item": "Iron_Rod", "factory": "iron", "rate": 8}]}
-        moved = server._draw_storage("frames", data)
+        moved = factories.draw_storage("frames", data)
         self.assertEqual([(m["item"], m["factory"], m["rate"]) for m in moved], [("Iron_Rod", "iron", 8)])
         iron = yaml.safe_load((self.dir / "iron.yaml").read_text())
         self.assertEqual(iron["to_storage"], [{"item": "Iron_Rod", "rate": 2}])
-        self.assertEqual(server._hold_claims("frames", data), [])        # it fits now: nothing cut
+        self.assertEqual(factories.hold_claims("frames", data), [])        # it fits now: nothing cut
         self.assertEqual(data["from_factories"][0]["rate"], 8)
         # no more than is stored: the rest is cut as before
         data = {"name": "more", "from_factories": [{"item": "Iron_Rod", "factory": "iron", "rate": 5}]}
         self.save("frames", **{"from_factories": [{"item": "Iron_Rod", "factory": "iron", "rate": 8}]})
-        self.assertEqual(server._draw_storage("more", data)[0]["rate"], 2)
-        self.assertEqual(server._hold_claims("more", data)[0]["rate"], 2)
+        self.assertEqual(factories.draw_storage("more", data)[0]["rate"], 2)
+        self.assertEqual(factories.hold_claims("more", data)[0]["rate"], 2)
 
     def test_owed_rod_is_made(self):
         # iron must keep making the rods others take and it stores (15 exact covers 15 owed)
-        _, res = server._factory_plan("iron")
+        _, res = plans.of_factory("iron")
         self.assertGreaterEqual(res["sink_nodes"]["Iron_Rod"], 15 - 1e-6)
 
     def test_build_list(self):
-        rows = {r["key"]: r for r in server._build_list()}
+        rows = {r["key"]: r for r in board.build_list()["factories"]}
         self.assertGreater(rows["iron"]["machines"].get("Smelter", 0), 0)
         self.assertGreater(rows["iron"]["materials"].get("Iron_Rod", 0), 0)   # constructors cost rods
         # its floor plan's belts, splitters, poles… count too, and it isn't solved again for them
-        import yaml
         d = yaml.safe_load((self.dir / "iron.yaml").read_text())
         before = rows["iron"]["materials"]
         d["floor_layout"] = {"floors": [{"w": 4, "d": 4}], "blocks": [], "parts": {"materials": {"Iron_Plate": 40, "Concrete": 80}, "mw": 2}}
         (self.dir / "iron.yaml").write_text(yaml.safe_dump(d))
-        after = {r["key"]: r for r in server._build_list()}["iron"]
+        after = {r["key"]: r for r in board.build_list()["factories"]}["iron"]
         self.assertTrue(after["solved"])
         self.assertEqual(after["materials"].get("Concrete", 0), before.get("Concrete", 0) + 80)
         self.assertEqual(after["materials"].get("Iron_Plate", 0), before.get("Iron_Plate", 0) + 40)
 
     def test_outputs_offer_what_is_left(self):
-        o = server._factory_outputs()
+        o = factories.outputs()
         iron = next(f for f in o["factories"] if f["key"] == "iron")
         self.assertIn("Iron_Plate", iron["made"])
         self.assertNotIn("Power", iron["made"])
@@ -590,13 +606,13 @@ class Cards(_Temp):
     def test_network_counts_what_is_sent_once(self):
         # iron's plan makes 150 plates, 30 of them for frames: the network holds
         # 120 at iron and routes the 30 — not 150 and 30 more
-        held = {s["key"]: s["held"] for s in server._network_sites(["iron", "wires"])}
-        made = server._factory_plan("iron")[1]["sink_nodes"]["Iron_Plate"]
+        held = {s["key"]: s["held"] for s in board.network_sites(["iron", "wires"])}
+        made = plans.of_factory("iron")[1]["sink_nodes"]["Iron_Plate"]
         self.assertAlmostEqual(held["iron"]["Iron_Plate"], made - 30, places=3)
 
     def test_routes_are_vehicles(self):
         # belts and pipes stay inside factories: an old belt route is a train now
-        b = server._clean_board({"routes": [{"a": "iron", "b": "wires", "mode": "belt"},
+        b = clean.board({"routes": [{"a": "iron", "b": "wires", "mode": "belt"},
                                             {"a": "iron", "b": "wires", "mode": "tractor", "trip_min": 6}]})
         self.assertEqual([r["mode"] for r in b["routes"]], ["train", "tractor"])
         # what 1/min keeps busy: a round trip's worth of loads
@@ -617,7 +633,7 @@ class Cards(_Temp):
         self.assertEqual(network._hops(loop, "c", "b"), [2, 3, 0])     # C loads for B: round by D and A
         self.assertEqual(network._hops(loop, "d", "a"), [3])
         # cleaned: a plain {a, b} is a path of two; repeats and unknown stops go; a loop needs three
-        self.assertEqual(server._paths([{"a": "x", "b": "y"}, {"stops": ["x", "y", "x", "zz"], "loop": True, "mode": "drone"},
+        self.assertEqual(clean.routes([{"a": "x", "b": "y"}, {"stops": ["x", "y", "x", "zz"], "loop": True, "mode": "drone"},
                                         {"stops": ["x"]}, "junk"], have={"x", "y"}),
                          [{"stops": ["x", "y"], "loop": False, "mode": "train", "trip_min": 4.0},
                           {"stops": ["x", "y"], "loop": False, "mode": "drone", "trip_min": 4.0}])
@@ -627,9 +643,9 @@ class Cards(_Temp):
         # them, and the vehicles busy are the heaviest leg's
         _solved(self, "mine", resource_nodes=[{"resource": "Iron_Ore", "extractor": "fixed", "rate": 600}],
                 must_produce={"Iron_Plate": 100})
-        sites = server._network_sites(["iron", "wires", "mine"])
+        sites = board.network_sites(["iron", "wires", "mine"])
         rt = {"stops": ["iron", "wires", "mine"], "loop": True, "mode": "train", "trip_min": 3}
-        out = network.plan_network(sites, [rt], server.ALL_RECIPES)
+        out = network.plan_network(sites, [rt], ALL_RECIPES)
         self.assertTrue(out["ok"], out)
         p = out["routes"][0]
         self.assertEqual(len(p["legs"]), 3)
@@ -642,16 +658,16 @@ class Cards(_Temp):
         self.assertAlmostEqual(p["load"], max(per), places=3)
         # with a direct path too, nothing is split off round the loop to fill its spare room
         direct = {"stops": ["iron", "wires"], "mode": "truck", "trip_min": 3}
-        out = network.plan_network(sites, [rt, direct], server.ALL_RECIPES)
+        out = network.plan_network(sites, [rt, direct], ALL_RECIPES)
         on = [{(i["from"], i["to"], i["item"]) for i in r["items"]} for r in out["routes"]]
         self.assertFalse(on[0] & on[1], on)
         for i in out["routes"][0]["items"]:                 # the loop carries only what has no shorter way
             self.assertFalse({i["from"], i["to"]} == {"iron", "wires"}, i)
 
     def test_network(self):
-        sites = server._network_sites(["iron", "wires"])
+        sites = board.network_sites(["iron", "wires"])
         out = network.plan_network(sites, [{"a": "iron", "b": "wires", "mode": "train", "trip_min": 1}],
-                                   server.ALL_RECIPES)
+                                   ALL_RECIPES)
         self.assertTrue(out["ok"], out)
         rt = out["routes"][0]
         self.assertIn("Iron_Plate", {i["item"] for i in rt["items"] if i["from"] == "iron"})
@@ -668,16 +684,16 @@ class Cards(_Temp):
         self.assertIn("iron", out["headroom"])
 
     def test_network_grows_every_goal_together(self):
-        sites = server._network_sites(["iron", "wires"])
+        sites = board.network_sites(["iron", "wires"])
         rt = [{"a": "iron", "b": "wires", "mode": "train", "trip_min": 1}]
-        out = network.plan_network(sites, rt, server.ALL_RECIPES, grow=True)
+        out = network.plan_network(sites, rt, ALL_RECIPES, grow=True)
         self.assertTrue(out["ok"], out)
         t = out["grow"]
         self.assertGreaterEqual(t, 1 - 1e-6)            # never less than now
         for f in out["factories"]:
             for it, g in (f["goal"] or {}).items():     # each at least t × now: none traded for another
                 self.assertGreaterEqual(g["then"], g["now"] * t * (1 - 1e-4) - 1e-3, (f["key"], it, g))
-        self.assertIsNone(network.plan_network(sites, rt, server.ALL_RECIPES)["grow"])
+        self.assertIsNone(network.plan_network(sites, rt, ALL_RECIPES)["grow"])
 
     def test_compare_trades(self):
         # a mine with iron to spare beside a rod factory short of it: shipping it the
@@ -686,9 +702,9 @@ class Cards(_Temp):
                 must_produce={"Iron_Plate": 100})
         _solved(self, "rods", resource_nodes=[{"resource": "Iron_Ore", "extractor": "fixed", "rate": 60}],
                 objective={"Iron_Rod": 1})
-        sites = server._network_sites(["mine", "rods"])
+        sites = board.network_sites(["mine", "rods"])
         rt = [{"a": "mine", "b": "rods", "mode": "train", "trip_min": 4}]
-        out = network.compare_trades(sites, rt, server.ALL_RECIPES, [])
+        out = network.compare_trades(sites, rt, ALL_RECIPES, [])
         top = out["trades"][0]
         self.assertEqual((top["from"], top["to"]), ("mine", "rods"))
         self.assertIn(top["item"], {"Iron_Ore", "Iron_Ingot"})
@@ -710,9 +726,9 @@ class Cards(_Temp):
                 objective={"Iron_Plate": 1})
         _solved(self, "frames", resource_nodes=[{"resource": "Iron_Ore", "extractor": "fixed", "rate": 60}],
                 objective={"Reinforced_Iron_Plate": 1})
-        sites = server._network_sites(["plates", "frames"])
+        sites = board.network_sites(["plates", "frames"])
         rt = [{"a": "plates", "b": "frames", "mode": "train", "trip_min": 4}]
-        out = network.compare_trades(sites, rt, server.ALL_RECIPES, [])
+        out = network.compare_trades(sites, rt, ALL_RECIPES, [])
         plate = next(t for t in out["trades"] if (t["from"], t["to"], t["item"]) == ("plates", "frames", "Iron_Plate"))
         self.assertGreater(plate["gain"]["frames"]["Reinforced_Iron_Plate"], 50)
         made = plate["goals"]["plates"]["Iron_Plate"]
@@ -720,38 +736,46 @@ class Cards(_Temp):
         sent = sum(f["rate"] for f in plate["flows"] if f["item"] == "Iron_Plate")
         self.assertGreater(sent, 10)                                   # and they really go over
         # growing every goal: plates' shipped plates count toward its own
-        g = network.plan_network(sites, rt, server.ALL_RECIPES, grow=True)
+        g = network.plan_network(sites, rt, ALL_RECIPES, grow=True)
         self.assertGreaterEqual(g["grow"], 1 - 1e-6)
 
     def test_grid_geothermal(self):
-        import supply
         m = supply.map_nodes()
         pure = [k for k, v in m.items() if v["r"] == "Geyser" and v["p"] == "pure"][:2]
         ore = next(k for k, v in m.items() if v["r"] == "Iron_Ore")
         # only geysers are kept, once each
-        server._save_board({"geysers": pure + [pure[0], ore, "nope", 5]})
-        self.assertEqual(server._load_board()["geysers"], sorted(pure))
-        g = server._grid()
+        store.save_board({"geysers": pure + [pure[0], ore, "nope", 5]})
+        self.assertEqual(store.load_board()["geysers"], sorted(pure))
+        g = board.geothermal()
         self.assertEqual((g["count"], g["mw"], g["low"], g["high"]), (2, 800.0, 400.0, 1200.0))
         self.assertEqual(g["cost"]["Wire"], 500)
-        grid = next(r for r in server._build_list() if r["key"] == "@grid")
+        grid = next(r for r in board.build_list()["factories"] if r["key"] == "@grid")
         self.assertEqual(grid["extractors"], {supply.GEOTHERMAL: 2})
 
 
 # ── The HTTP API: every answer JSON with a sensible status, 400 for input it can't use ──
+class Addresses(unittest.TestCase):
+    def test_the_page_and_the_table_agree(self):
+        asked = {a for f in (files.ROOT / "frontend").glob("*.js") for a in re.findall(r"/api/[a-z-]+/?", f.read_text(encoding="utf-8"))}
+        self.assertEqual(asked, {address for _, address in api.ROUTES})
+
+
 class Picks(unittest.TestCase):
     """Recipes picked on the goal tree are offered to the solver (allowed, not forced)."""
     def test_picked_alternate_is_allowed(self):
-        sc = server._build_scenario(server._clean_scenario({"name": "p", "alternate_recipes_enabled": [],
+        sc = plans.build_scenario(clean.scenario({"name": "p", "alternate_recipes_enabled": [],
             "recipe_picks": {"Iron_Ingot": "Alt_Iron_Alloy_Ingot", "Screw": "nope"}}))
         self.assertIn("Alt_Iron_Alloy_Ingot", sc.alternate_recipes_enabled)
-        self.assertEqual(server._clean_scenario({"recipe_picks": {"Screw": "nope", "Wire": 3}})["recipe_picks"], {})
+        self.assertEqual(clean.scenario({"recipe_picks": {"Screw": "nope", "Wire": 3}})["recipe_picks"], {})
 
 
 class API(_Temp):
     def setUp(self):
         super().setUp()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        class Quiet(server.Handler):
+            def log_message(self, *a):
+                pass
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
@@ -788,6 +812,32 @@ class API(_Temp):
         self.assertEqual((code, r["status"]), (200, "done"))
         self.assertAlmostEqual(r["result"]["objective_value"], 60, places=3)
 
+    def test_a_solve_that_fails_says_why(self):
+        # the page reads the job's status and its error (state.js, solveScenario)
+        def broken(*a):
+            raise RuntimeError("no solver here")
+        real, solver.solve = solver.solve, broken
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):          # (its traceback, in the log)
+                d = self.call("POST", "/api/solve", {"name": "w", "available_resources": {"Iron_Ore": 61}, "objective": {"Iron_Ingot": 1}})[1]
+                code, r = self.call("GET", f"/api/solve/{d['job_id']}?wait=1")
+        finally:
+            solver.solve = real
+        self.assertEqual((code, r), (200, {"status": "error", "result": {"error": "no solver here"}}))
+        self.assertEqual(self.call("GET", f"/api/solve/{d['job_id']}")[0], 404)      # told once
+
+    def test_a_better_miner_leaves_built_factories_as_they_are(self):
+        # unlocked by hand, or by reading a save that has it
+        node = next(k for k, v in supply.map_nodes().items() if v["r"] == "Iron_Ore" and not v.get("w"))
+        rows = [{"resource": "Iron_Ore", "extractor": "Miner", "nodes": [node]}]
+        supply.save_progress({"miner": "Mk1"})
+        self.save("byhand", resource_nodes=rows)
+        self.call("POST", "/api/progress", {"miner": "Mk2"})
+        self.save("bysave", resource_nodes=rows)
+        files.SAVE_NODES.write_text(json.dumps({"nodes": [], "unlocks": {"alts": [], "machines": ["Smelter"], "miner": "Mk3"}}))
+        self.assertEqual(self.call("POST", "/api/save-unlocks")[1]["progress"]["miner"], "Mk3")
+        self.assertEqual({f["key"]: f["miner"] for f in self.call("GET", "/api/scenarios")[1]}, {"byhand": "Mk1", "bysave": "Mk2"})
+
     def test_an_out_of_date_plan_still_comes_along(self):
         # a plan made before a change opens with the factory, to be solved afresh
         d, res = _solved(self, "old", resource_nodes=[{"resource": "Iron_Ore", "extractor": "fixed", "rate": 60}],
@@ -795,10 +845,10 @@ class API(_Temp):
         got = self.call("GET", "/api/scenarios/old")[1]
         self.assertIn("_last_solve", got)
         self.assertNotIn("_stale_solve", got)
-        key = server._result_key("old")
-        entry = server._cache_read(key)
-        server._cache_write(key, {**entry, "base_sig": "made-by-an-older-planner", "sig": "x"})
-        server._mem_cache.clear()
+        key = clean.key_of("old")
+        entry = plans.cached(key)
+        plans.write(key, {**entry, "base_sig": "made-by-an-older-planner", "sig": "x"})
+        plans.forget()
         got = self.call("GET", "/api/scenarios/old")[1]
         self.assertNotIn("_last_solve", got)
         self.assertAlmostEqual(got["_stale_solve"]["result"]["objective_value"], res["objective_value"])
@@ -826,12 +876,12 @@ class API(_Temp):
 
     def test_forgetting_save_nodes(self):
         # unmark nodes the save mines (no factory has them); its machines and storage stay
-        server.SAVE_NODES_PATH.parent.mkdir(parents=True, exist_ok=True)
-        server.SAVE_NODES_PATH.write_text(json.dumps({"file": "x.sav", "nodes": ["n1", "n2", "n3"],
+        files.SAVE_NODES.parent.mkdir(parents=True, exist_ok=True)
+        files.SAVE_NODES.write_text(json.dumps({"file": "x.sav", "nodes": ["n1", "n2", "n3"],
                                                       "machines": [["Smelter", None, 0, 0]], "stock": {"Iron_Plate": 5}}))
         code, out = self.call("DELETE", "/api/save-nodes", {"ids": ["n1", "n3"]})
         self.assertEqual((code, out["nodes"], out["forgot"]), (200, ["n2"], 2))
-        sv = json.loads(server.SAVE_NODES_PATH.read_text())
+        sv = json.loads(files.SAVE_NODES.read_text())
         self.assertEqual((sv["nodes"], sv["stock"], len(sv["machines"])), (["n2"], {"Iron_Plate": 5}, 1))
         self.assertEqual(self.call("DELETE", "/api/save-nodes", {})[1]["nodes"], [])      # no ids: every one
 
@@ -881,9 +931,8 @@ class API(_Temp):
         self.assertEqual(self.call("GET", "/api/grid-status")[0], 200)
 
     def test_map_picture_game_then_yours_then_game(self):
-        import server
         self.assertEqual(self.call("GET", "/api/map-settings")[1]["source"], None)       # no game map in tests
-        (server.MAP_IMAGE_DIR / "map_game.avif").write_bytes(b"avif")
+        (files.DATA / "map_game.avif").write_bytes(b"avif")
         st = self.call("GET", "/api/map-settings")[1]
         self.assertEqual((st["source"], st["ext"], st["dx"], st["scale"]), ("game", "avif", 0.0, 1.0))
         self.call("POST", "/api/map-settings", {"dx": 30, "opacity": 0.4})              # nudges are yours only
@@ -900,8 +949,7 @@ class API(_Temp):
         # the picture as tiles, cut in the browser: kept, counted level by level, and
         # stale once the picture is newer
         import os
-        import server
-        pic = server.MAP_IMAGE_DIR / "map_game.avif"
+        pic = files.DATA / "map_game.avif"
         pic.write_bytes(b"avif")
         self.assertEqual(self.call("GET", "/api/map-settings")[1]["tiles"], 0)
         post = lambda z, x, y, ctype="image/webp": self.call("POST", f"/api/map-tile?z={z}&x={x}&y={y}", raw=b"w%d%d%d" % (z, x, y), ctype=ctype)
@@ -929,9 +977,9 @@ class API(_Temp):
         # your own picture: its tiles go with it
         self.call("POST", "/api/map-image", raw=b"png", ctype="image/png")
         post(0, 0, 0)
-        self.assertTrue((server.MAP_IMAGE_DIR / "map_tiles" / "map_image").exists())
+        self.assertTrue((files.DATA / "map_tiles" / "map_image").exists())
         self.call("DELETE", "/api/map-image")
-        self.assertFalse((server.MAP_IMAGE_DIR / "map_tiles" / "map_image").exists())
+        self.assertFalse((files.DATA / "map_tiles" / "map_image").exists())
 
     def test_map_settings_stay_numbers(self):
         _, st = self.call("POST", "/api/map-settings", {"dx": "abc", "scale": -1, "opacity": 7})
@@ -1037,7 +1085,6 @@ class Milestones(unittest.TestCase):
         self.assertEqual(supply._clean_progress({"schematics": ["Schematic_5-2", "nope", 3]})["schematics"], ["Schematic_5-2"])
 
     def test_a_save_says_what_is_done(self):
-        import json
         g = supply.GAME["classes"]
         done = supply.schematics_done({g["recipes"]["Computer"], g["machines"]["Refinery"]})
         self.assertEqual(done, ["Schematic_5-1", "Schematic_5-2"])
