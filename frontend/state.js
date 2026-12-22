@@ -4,14 +4,14 @@
  * All modules import from here; nothing stores its own copies.
  */
 
-export const DEF_SC = () => ({
+const DEF_SC = () => ({
   name: 'New Factory',
   description: '',
   alternate_recipes_enabled: [],
   enabled_machines: [],
   available_resources: {},   // derived from resource_nodes + from_factories
   resource_nodes: [],        // see supply.py: map rows {nodes, node_shards}, typed rows {purity, count, shards}, fixed {rate}
-  floor_layout: null,        // the floor planner's: {floors: [{w, d}], blocks: [{id, line, floor, x, y, count, cols, rot}]} (floors.js)
+  floor_layout: null,        // the floor planner's: {floors: [{w, d}], blocks: [{id, line, floor, x, y, count, cols, rot}]} (floor-plan.js)
   from_factories: [],        // [{item, factory, rate}] — taken from other saved factories
   to_storage: [],            // [{item, rate}] — sent to storage, out of what it makes
   must_produce: {},
@@ -34,7 +34,7 @@ export const DEF_SC = () => ({
 export const keyOf = name => (name || '').trim().split(/\s+/).join('_').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'factory';
 
 // Active scenario (mutable)
-export let SC = DEF_SC();
+export const SC = DEF_SC();
 export function setScenario(s) { Object.assign(SC, s); }
 export function resetSC() {
   Object.assign(SC, DEF_SC());
@@ -105,7 +105,7 @@ export function unlockName(id) {
 }
 
 // Machine colour map — populated after recipes are loaded
-export const MCOL = {
+const MCOL = {
   Miner: '#1d9e75', Water_Extractor: '#1d9e75', Oil_Extractor: '#1d9e75',
   Smelter: '#e85d24', Foundry: '#c4439c', Constructor: '#378add',
   Assembler: '#7f6fdd', Manufacturer: '#c07d10', Refinery: '#5a9e22',
@@ -124,7 +124,7 @@ export const MABBR = {
 };
 
 // Item display name helper — populated from /api/boot
-export let ITEM_DISPLAY = {};
+let ITEM_DISPLAY = {};
 
 export function buildItemDisplay(serverMap) {
   // serverMap comes from /api/boot
@@ -203,7 +203,7 @@ export const fetchFactoryOutputs = () => apiFetch('/api/factory-outputs');
 export const saveProgress = (p) => apiFetch('/api/progress', 'POST', p);
 // The goal tree: what so much of a part takes that the factory can't give it
 export const fetchNeeds = (scenario, item, rate) => apiFetch('/api/needs', 'POST', { scenario, item, rate });
-export const fetchMapNodes = () => apiFetch('/api/map-nodes');
+const fetchMapNodes = () => apiFetch('/api/map-nodes');
 
 // ── Solver (async job polling) ────────────────────────────
 // Server returns a job_id immediately; we poll until done or aborted.
@@ -244,7 +244,7 @@ export function setStored(key, item, rate) {
 }
 
 // ── The world map's nodes (data/game.json), what your save mines, the
-// map picture's settings — blackboard.js draws them, and loads when first needed
+// map picture's settings — map.js draws them, and loads when first needed
 export const MAPD = { all: null, by: {}, bounds: null, save: new Set(), saveInfo: null, img: null };
 let _mapP = null;
 export const mapNode = id => MAPD.by[id];

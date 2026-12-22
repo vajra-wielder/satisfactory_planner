@@ -293,7 +293,7 @@ function focusOn(item) {
   draw();
 }
 /** Open a part on the tree: shown, in view, its popover open (faded parts too). */
-export function openPart(item) {
+function openPart(item) {
   showTree(true);
   if (!T.tiles[item] && !NEXT) { NEXT = true; $('gt-next').checked = true; T = build(); }
   if (!T.tiles[item]) return false;
@@ -316,7 +316,8 @@ function openEditor(item) {
 function closeEditor() { OPEN = null; $('gt-pop').style.display = 'none'; draw(); }
 function place(pop, t) {
   const box = $('gt').getBoundingClientRect();
-  let x = VIEW.ox + (t.x + TW) * VIEW.k + 10, y = VIEW.oy + t.y * VIEW.k - 10;
+  let x = VIEW.ox + (t.x + TW) * VIEW.k + 10;
+  const y = VIEW.oy + t.y * VIEW.k - 10;
   const w = pop.offsetWidth || 340, h = pop.offsetHeight || 300;
   if (x + w > box.width - 8) x = VIEW.ox + t.x * VIEW.k - w - 10;
   pop.style.left = `${Math.max(8, x)}px`;

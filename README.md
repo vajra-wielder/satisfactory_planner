@@ -646,13 +646,15 @@ satisfactory-planner/
 │   │                     saved factories, comparing two plans, the re-solve chain
 │   ├── unlocks.js        Unlocks, the Alternates tab, reading a save
 │   ├── goal-tree.js      the Tree view: what your resources can become, goals on it
-│   ├── floors.js         the floor planner: floors side by side, belts and lifts routed,
-│   │                     splits chosen, Tidy, what it takes to build
+│   ├── floors.js         the floor planner's window, and the build guide
+│   ├── floor-plan.js     what it shows: blocks, splits, belts and lifts routed, coming up
+│   │                     from empty, what it takes to build
+│   ├── floor-lay.js      laying it out: Auto-lay, Tidy, from your save
 │   ├── graph.js          the production graph
 │   ├── geometry.js       belt splits, manifolds and balancers, a factory coming up from
 │   │                     empty, and the bands between factories
-│   └── blackboard.js     logistics between factories, and the world map (picking
-│                         nodes, the Blackboard's map) — loaded when first opened
+│   ├── blackboard.js     logistics between factories — loaded when first opened
+│   └── map.js            the world map: picking nodes, the Blackboard's Map tab — likewise
 ├── data/
 │   ├── recipes_complete.yaml   recipes and machines (1.0)
 │   ├── game.json               the map (every node, well satellite and geyser), the

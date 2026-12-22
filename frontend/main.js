@@ -361,7 +361,7 @@ function handleSolve(e) {
 // ── Save ──────────────────────────────────────────────────────────────────────
 
 // The saved factory open now (to tell a rename from a new factory)
-let LOADED_KEY = null, LOADED_NAME = null;
+let LOADED_KEY = null;
 
 // Saved by itself: a moment after each change settles, never mid-typing. A new name renames it — its links follow; to keep
 // both, Your factories → ⧉ copies one. Ctrl+S saves at once.
@@ -396,7 +396,7 @@ function handleSave(auto = false) {
       SAVING = false;
       SAVED_KEYS.add(key); if (body._renamed_from) SAVED_KEYS.delete(body._renamed_from);
       if (LOADED_KEY !== was) { loadSaved(); return; }      // another factory opened meanwhile: this one's saved, that's all
-      LOADED_KEY = key; LOADED_NAME = SC.name; setBuildSelf(key, SC.name);
+      LOADED_KEY = key; setBuildSelf(key, SC.name);
       try { localStorage.setItem('last-factory', key); } catch {}
       baseline();
       if (res?.cut?.length || res?.moved?.length) applyCut(res);   // over what the sources have left; out of their storage
@@ -415,7 +415,7 @@ function handleSave(auto = false) {
 
 function handleReset() {
   resetSC();
-  LOADED_KEY = LOADED_NAME = null; setBuildSelf(null);
+  LOADED_KEY = null; setBuildSelf(null);
   try { localStorage.removeItem('last-factory'); } catch {}
   setResult(null);
   _machinesDirty = true;
@@ -440,7 +440,7 @@ function openScenario(key) {
   return fetchScenario(key).then(data => {
     const { _last_solve: fresh, _stale_solve: stale, pinboard: _oldPinboard, ...scenario } = data;
     const last = fresh || stale;
-    LOADED_KEY = key; LOADED_NAME = scenario.name; setBuildSelf(key, scenario.name);
+    LOADED_KEY = key; setBuildSelf(key, scenario.name);
     try { localStorage.setItem('last-factory', key); } catch {}
     scenario.enabled_machines = [...(PROGRESS.machines || [])];   // shared
     Object.assign(SC, scenario);

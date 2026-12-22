@@ -150,7 +150,7 @@ function renderMinerUnlock(p) {
   const wrap = document.createElement('div');
   wrap.style.marginBottom = '8px';
   wrap.innerHTML = `<div style="font-size:10px;color:var(--t3);margin:2px 0 4px">Miner unlocked
-    <span style="color:var(--t4)">— every factory mines at this tier</span></div>`;
+    <span>— every factory mines at this tier</span></div>`;
   const chips = document.createElement('div');
   chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:3px;padding-left:2px';
   Object.keys(MINER_TIERS).forEach(t => {
@@ -178,7 +178,7 @@ function renderBeltUnlock(p) {
   const wrap = document.createElement('div');
   wrap.style.marginBottom = '8px';
   wrap.innerHTML = `<div style="font-size:10px;color:var(--t3);margin:2px 0 4px">Belt unlocked
-    <span style="color:var(--t4)">— inside factories; splits in the find box keep to it</span></div>`;
+    <span>— inside factories; splits in the find box keep to it</span></div>`;
   const chips = document.createElement('div');
   chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:3px;padding-left:2px';
   Object.entries(TRANSPORT.belts || {}).forEach(([t, cap]) => {
@@ -666,7 +666,7 @@ export function openUnlockedModal() {
   _renderUnlockedList('');
 }
 
-export function closeUnlockedModal() {
+function closeUnlockedModal() {
   if (_before) setStateAlts(_before);
   _before = null;
   const modal = document.getElementById('unlocked-modal');
@@ -914,7 +914,7 @@ function undoSaveUnlocks(before) {
 }
 
 /** Make the planner's shared unlocks match the save; re-render what shows them. */
-export function applySaveUnlocks() {
+function applySaveUnlocks() {
   return fetch('/api/save-unlocks', { method: 'POST' }).then(r => r.json()).then(d => {
     if (d.error) throw new Error(d.error);
     Object.assign(PROGRESS, d.progress);

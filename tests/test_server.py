@@ -759,6 +759,12 @@ class Addresses(unittest.TestCase):
         asked = {a for f in (files.ROOT / "frontend").glob("*.js") for a in re.findall(r"/api/[a-z-]+/?", f.read_text(encoding="utf-8"))}
         self.assertEqual(asked, {address for _, address in api.ROUTES})
 
+    def test_every_colour_the_page_uses_is_set(self):
+        # an SVG label in a colour nobody set is drawn black, on a dark page
+        text = "\n".join(f.read_text(encoding="utf-8") for f in [files.ROOT / "index.html", *(files.ROOT / "frontend").glob("*.js")])
+        used, told = set(re.findall(r"var\((--[\w-]+)\)", text)), set(re.findall(r"(--[\w-]+)['\"]?\s*[:,]", text))
+        self.assertEqual(used - told, set())
+
 
 class Picks(unittest.TestCase):
     """Recipes picked on the goal tree are offered to the solver (allowed, not forced)."""

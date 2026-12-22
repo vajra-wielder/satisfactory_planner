@@ -265,14 +265,13 @@ export function splitSVG(g, fmt, color = null) {
     });
   }
   const H = Math.max(...[...row.values()]) + 1;
-  const xy = id => [20 + depth[id] * CW, 20 + row.get(id) * RH];
+  const xy = id => [PW / 2 + 1 + depth[id] * CW, 20 + row.get(id) * RH];
   const W = 40 + last * CW + PW, Hpx = 30 + H * RH + (g.edges.some(e => e.back) ? 24 : 0);
   const half = n => (n.kind === 'in' || n.kind === 'out' ? PW / 2 : S / 2);
   let s = '';
   g.edges.forEach(e => {
     const A = g.nodes[e.a], B = g.nodes[e.b];
-    let [x1, y1] = xy(e.a), [x2, y2] = xy(e.b);
-    x1 += half(A); x2 -= half(B);
+    const [ax, y1] = xy(e.a), [bx, y2] = xy(e.b), x1 = ax + half(A), x2 = bx - half(B);
     const cls = `sp-e${e.over ? ' over' : ''}${e.back ? ' back' : ''}`;
     let d, lx, ly;
     if (e.back) {

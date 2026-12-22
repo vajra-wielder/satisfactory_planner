@@ -148,7 +148,7 @@ function nodeH(node) {
   const outs = Object.keys(f.outputs || {}).length;
   const ioPart = (ins  > 0 ? DIV_H + ins  * IO_H : 0)
                + (outs > 0 ? DIV_H + outs * IO_H : 0);
-  let h = HDR_H + STATS_H + ioPart + PAD_BOT;
+  const h = HDR_H + STATS_H + ioPart + PAD_BOT;
   node._hcache = h;
   node._hcache_exp_dirty = false;
   return h;
@@ -1482,6 +1482,7 @@ function getPos(e) {
 // Called once from main.js after the DOM is ready, so CV is guaranteed to exist.
 export function initGraphEvents() {
   initCanvasRefs();
+  document.fonts?.addEventListener('loadingdone', () => draw());   // drawn before the page's font was here: again, in it
 
   // When a node is focused, only nodes in its chain (self + upstream + downstream)
   // are interactable.

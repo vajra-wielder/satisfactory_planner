@@ -66,7 +66,7 @@ export function closeWarn() { /* the Issues tab stays where it is */ }
 // ══════════════════════════════════════════════════════════…
 let _rbLastHTML = null;
 // Machine space in Smelter units (a Smelter = 1; see machine_space in solver.py)
-export const _fmtSpace = v => v >= 1e4 ? `${(v / 1e3).toFixed(1)}k u` : `${Math.round(v)} u`;
+const _fmtSpace = v => v >= 1e4 ? `${(v / 1e3).toFixed(1)}k u` : `${Math.round(v)} u`;
 export function renderResultsBar() {
   const rb = document.getElementById('rb');
   if (!RESULT?.status?.startsWith('Optimal')) {
@@ -455,11 +455,10 @@ export function chainHTML(st) {
 // ══════════════════════════════════════════════════════════…
 /** What to place, line by line, from the last solve. */
 const num = v => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : +v.toFixed(v < 10 ? 2 : 1)).toLocaleString();
-const pct = v => `${+(+v).toFixed(2)}%`;
 export const rname = f => (RECIPES[f.recipe_key]?.display || f.display || f.recipe_key).replace(/^Alternate:\s*/i, 'Alt: ');
 
 // The slowest belt (or pipe) that carries a rate, and how many it takes at your best
-export const PIPE_FILL = 0.9;
+const PIPE_FILL = 0.9;
 export function carrier(item, rate) {
   const fluid = FLUIDS.has(item);
   const tiers = Object.entries((fluid ? TRANSPORT.pipes : TRANSPORT.belts) || {}).sort((a, b) => a[1] - b[1]);
@@ -661,7 +660,7 @@ function renderAnalysis() {
       const barColor  = pct >= 99 ? 'var(--err)' : pct >= 80 ? 'var(--warn)' : 'var(--ok)';
       const statusLbl = pct >= 99 ? '⚠ Binding'  : pct >= 80 ? 'Near limit'  : 'Slack';
 
-      let shadowLine = '';
+      let shadowLine;
       if (!hasDuals) {
         shadowLine = `<span style="color:var(--t3)">shadow price unavailable</span>`;
       } else if (dual === null || dual < 0.0001) {
@@ -906,12 +905,12 @@ export function openSites() {
  */
 // ── The Blackboard, loaded the first time it opens (blackboard.js) ──
 // Its tabs, in order — the systems you move between
-export const BB_TABS = [['factories', 'Between factories'], ['map', 'Map']];   // (Items: from the search box)
+const BB_TABS = [['factories', 'Between factories'], ['map', 'Map']];   // (Items: from the search box)
 let BB = null, BB_OPTS = null;
 const blackboard = () => BB || (BB = import('./blackboard.js').then(m => { m.initBlackboard(BB_OPTS); return m; }));
 export function initBlackboard(opts) { BB_OPTS = opts; }
-export const blackboardOpen = () => document.getElementById('bb-modal').classList.contains('show');
-export const blackboardTab = () => document.querySelector('#bb-tabs button.on')?.dataset.tab || 'factories';
+const blackboardOpen = () => document.getElementById('bb-modal').classList.contains('show');
+const blackboardTab = () => document.querySelector('#bb-tabs button.on')?.dataset.tab || 'factories';
 export const openBlackboard = () => blackboard().then(m => m.openBlackboard());
 export const goBlackboard = (tab, item) => blackboard().then(m => m.goBlackboard(tab, item));
 export function closeBlackboard() { document.getElementById('bb-modal').classList.remove('show'); }
@@ -924,7 +923,7 @@ let API = null;
 
 const current = () => (blackboardOpen() ? 1 + BB_TABS.findIndex(([t]) => t === blackboardTab()) : 0);
 
-export function goSystem(i) {
+function goSystem(i) {
   i = ((i % SYSTEMS.length) + SYSTEMS.length) % SYSTEMS.length;
   if (i === 0) { if (blackboardOpen()) closeBlackboard(); }
   else goBlackboard(SYSTEMS[i][0]);
@@ -981,12 +980,12 @@ function stepFactory(d) {
 
 // ── Go to anything ──────────────────────────────────────────────────────────
 
-let PAL = { items: [], sel: 0, factories: [] };
+const PAL = { items: [], sel: 0, factories: [] };
 const PART = 'On this factory\'s tree';   // parts (the find box's), after the factories and actions
 
 function entries(q) {
   const out = [];
-  SYSTEMS.forEach(([t, label], i) => out.push({ group: 'Go to', label, keys: `Alt+${i + 1}`, run: () => goSystem(i) }));
+  SYSTEMS.forEach(([, label], i) => out.push({ group: 'Go to', label, keys: `Alt+${i + 1}`, run: () => goSystem(i) }));
   PAL.factories.forEach(f => out.push({ group: 'Factory', label: f.name, keys: f.key === API.currentFactory() ? 'open' : '',
                                         run: () => { if (blackboardOpen()) closeBlackboard(); API.openFactory(f.key); } }));
   API.actions.forEach(a => out.push({ group: 'Do', label: a.label, keys: a.keys || '', run: a.run }));
@@ -1150,7 +1149,7 @@ const navListeners = [];
 
 /** onShow(tab): called whenever a tab is shown (to draw what it needs). */
 export function onDockTab(fn) { navListeners.push(fn); }
-export const dockOpen = () => $('app').classList.contains('dk-open');
+const dockOpen = () => $('app').classList.contains('dk-open');
 export const dockTab = () => (dockOpen() ? TAB : null);
 
 export function openDock(tab = TAB) {
@@ -1167,7 +1166,7 @@ export function openDock(tab = TAB) {
   if (!wasOpen) window.dispatchEvent(new Event('resize'));   // the graph gives up the room
 }
 
-export function closeDock() {
+function closeDock() {
   if (!dockOpen()) return;
   $('app').classList.remove('dk-open');
   document.querySelectorAll('#dk-rail [data-dk]').forEach(b => b.classList.remove('act'));

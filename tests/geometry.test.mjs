@@ -89,6 +89,9 @@ test('drawn without gaps', () => {
   const svg = splitSVG(d.graph, v => String(+v.toFixed(2)));
   assert.ok(!svg.includes('NaN') && !svg.includes('undefined'));
   assert.equal((svg.match(/class="sp-e/g) || []).length, d.graph.edges.length);
+  // every box inside the drawing, the first one too
+  const [W, H] = svg.match(/viewBox="0 0 (\S+) (\S+)"/).slice(1).map(Number);
+  for (const [, x, y, w, h] of svg.matchAll(/<rect[^>]* x="(\S+)" y="(\S+)" width="(\S+)" height="(\S+)"/g)) assert.ok(+x >= 0 && +y >= 0 && +x + +w <= W && +y + +h <= H, `${x},${y} ${w}×${h} in ${W}×${H}`);
 });
 
 test('feeding n machines: a pattern that repeats', () => {

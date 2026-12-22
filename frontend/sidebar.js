@@ -13,8 +13,8 @@ import { SC, ALL_ITEMS, itemName, setScenario, PROGRESS, RESULT, keyOf, EXTRACTO
 import { renderMachines, updMachBadge } from './unlocks.js';
 export { setUnlockedSaver, setUnlockedAlts, renderMachines, updMachBadge } from './unlocks.js';
 
-// the map picker's code (in blackboard.js) loads the first time it opens
-const openMapPicker = opts => import('./blackboard.js').then(m => m.openMapPicker(opts));
+// the map picker's code loads the first time it opens
+const openMapPicker = opts => import('./map.js').then(m => m.openMapPicker(opts));
 
 // ══════════════════════════════════════════════════════════
 // SECTION COLLAPSE
@@ -31,7 +31,7 @@ export function toggleSec(id) {
 // ══════════════════════════════════════════════════════════
 // AUTOCOMPLETE  (shared helper — the goal editors and the supply use it too)
 // ══════════════════════════════════════════════════════════…
-export function makeAC(input, onPick, dropParent, source = null, opts = {}) {
+function makeAC(input, onPick, dropParent, source = null, opts = {}) {
   let drop = null, cursor = -1;
   let _lastQ = null, _lastSuggestions = null;
 
@@ -244,7 +244,6 @@ export function evalExpr(raw) {
   if (!/^[\d\s+\-*/().%]+$/.test(s)) return null;
   try {
     // Use Function instead of eval to avoid scope leakage
-    // eslint-disable-next-line no-new-func
     const result = Function('"use strict"; return (' + s + ')')();
     if (typeof result !== 'number' || !isFinite(result)) return null;
     return result;
@@ -275,7 +274,7 @@ export function syncKv(name) {
 }
 
 // Sync all panels at once — used by readUI() before a solve.
-export function syncAllKv() {
+function syncAllKv() {
   Object.keys(KVS).forEach(syncKv);
 }
 
@@ -288,17 +287,17 @@ function loadKvFromScenario(name) {
 }
 
 // Load all panels — called by fillUI() when the active scenario changes.
-export function loadAllKv() {
+function loadAllKv() {
   Object.keys(KVS).forEach(loadKvFromScenario);
 }
 
 // ── Render ────────────────────────────────────────────────
 // One goal list: each row says what kind of goal it is — the most of it
 // (weighted), exactly, at least, at most, or into storage.
-export const KINDS = [['obj', 'max', 'The most of it — the weight sets its priority against the others'],
+const KINDS = [['obj', 'max', 'The most of it — the weight sets its priority against the others'],
   ['must', '=', 'Exactly this much a minute'], ['min', '≥', 'At least this much a minute'],
   ['max', '≤', 'At most this much a minute'], ['sto', 'store', 'Into storage (a Dimensional Depot or a stockpile), out of what it makes — it makes at least this']];
-export function kindSelect(kind, onChange) {
+function kindSelect(kind, onChange) {
   const sel = document.createElement('select');
   sel.className = 'kv-kind';
   sel.title = 'What kind of goal';
@@ -307,7 +306,7 @@ export function kindSelect(kind, onChange) {
   return sel;
 }
 /** A goal row (or a storage row) becomes another kind. */
-export function moveGoal(from, row, to) {
+function moveGoal(from, row, to) {
   const key = from === 'sto' ? row.item : row.key, val = from === 'sto' ? row.rate : row.val;
   if (from === 'sto') { STO.splice(STO.indexOf(row), 1); syncSupply(); renderStorage(); }
   else { KVS[from].rows.splice(KVS[from].rows.indexOf(row), 1); syncKv(from); renderKv(from); }
@@ -490,8 +489,8 @@ const $ = id => document.getElementById(id);
 const down = v => Math.floor(v * 1000 + 1e-6) / 1000;   // to 0.001, never above v
 const fmt = v => (Math.abs(v - Math.round(v)) < 1e-3 ? Math.round(v) : +v.toFixed(2)).toLocaleString();
 // This factory's save key (as handleSave makes it), from the name as typed
-export const ownKey = () => keyOf(document.getElementById('sc-name')?.value || SC.name);
-export const STORAGE = '@storage';
+const ownKey = () => keyOf(document.getElementById('sc-name')?.value || SC.name);
+const STORAGE = '@storage';
 
 let NODES = [];       // rows, as SC.resource_nodes
 let FROM = [];        // rows, as SC.from_factories
@@ -514,9 +513,9 @@ const isWell = n => n.extractor === 'Resource_Well';
 const GEO = 'Geothermal_Generator';
 const isGeo = n => n.extractor === GEO;
 const GEO_MW = { impure: 100, normal: 200, pure: 400 };
-export const geoMW = n => (isGeo(n) ? (n.nodes || []).reduce((a, id) => a + (GEO_MW[mapNode(id)?.p] || 0), 0) : 0);
+const geoMW = n => (isGeo(n) ? (n.nodes || []).reduce((a, id) => a + (GEO_MW[mapNode(id)?.p] || 0), 0) : 0);
 
-export function nodeRate(n) {
+function nodeRate(n) {
   const e = EXTRACTORS[n.extractor];
   if (!e) return Math.max(0, parseFloat(n.rate) || 0);
   const base = baseRate(n.extractor);
@@ -531,7 +530,7 @@ export function nodeRate(n) {
 }
 
 // Power shards a row's extractors hold
-export function rowShards(n) {
+function rowShards(n) {
   if (!EXTRACTORS[n.extractor]) return 0;
   if (n.nodes?.length && !isWell(n)) return n.nodes.reduce((s, id) => s + (parseInt(n.node_shards?.[id] ?? n.shards, 10) || 0), 0);
   return (parseInt(n.shards, 10) || 0) * (n.nodes?.length ? 1 : Math.max(0, parseInt(n.count ?? 1, 10) || 0));
@@ -676,7 +675,7 @@ export function refreshOutputs() {
 
 // ── Load / sync ───────────────────────────────────────────
 let wired = false;
-export function loadSupply() {
+function loadSupply() {
   if (!wired) {
     wired = true;
     // renaming changes which factory this is, so whose claims count
@@ -704,7 +703,7 @@ export function loadSupply() {
   refreshOutputs();
 }
 
-export function syncSupply() {
+function syncSupply() {
   SC.resource_nodes = NODES.filter(n => n.resource).map(n => {
     if (isGeo(n)) return { resource: 'Geyser', extractor: GEO, nodes: [...n.nodes] };
     if (!EXTRACTORS[n.extractor]) return { resource: n.resource, extractor: 'fixed', rate: parseFloat(n.rate) || 0 };
@@ -1221,7 +1220,7 @@ export function bringIn(item, rate, factory = null) {
   }
 }
 
-export function addStorage() {
+function addStorage() {
   STO.push({ item: '', rate: '' });
   renderStorage();
   requestAnimationFrame(() => [...$('kv-sto').querySelectorAll('.nrow')].pop()?.querySelector('.f-item')?.focus());
